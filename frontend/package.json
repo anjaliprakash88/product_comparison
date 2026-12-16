@@ -1,0 +1,30 @@
+{
+  "name": "frontend",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "cross-env NEXT_TEST_WASM_DIR=./node_modules/@next/swc-wasm-nodejs next dev --webpack",
+    "build": "cross-env NEXT_TEST_WASM_DIR=./node_modules/@next/swc-wasm-nodejs next build --webpack",
+    "start": "cross-env NEXT_TEST_WASM_DIR=./node_modules/@next/swc-wasm-nodejs next start",
+    "lint": "eslint"
+  },
+  "dependencies": {
+    "lucide-react": "^1.93.0",
+    "next": "16.5.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@next/swc-wasm-nodejs": "^16.5.2",
+    "@tailwindcss/postcss": "^4.3.3",
+    "@tailwindcss/turbopack": "4.3.3",
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "cross-env": "^10.1.0",
+    "eslint": "^10",
+    "eslint-config-next": "16.5.2",
+    "tailwindcss": "4.3.3",
+    "typescript": "^5"
+  }
+}
