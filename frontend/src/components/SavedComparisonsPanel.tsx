@@ -1,13 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import {
-  AlertCircle,
-  BookmarkCheck,
-  Download,
-  FileSpreadsheet,
-  FileText,
-} from "lucide-react";
+import { AlertCircle, Download, Eye } from "lucide-react";
 import {
   ApiError,
   downloadComparisonReport,
@@ -17,11 +11,13 @@ import type { SavedComparisonRecord } from "@/types/api";
 
 interface SavedComparisonsPanelProps {
   refreshKey: number;
+  onOpenComparison: (productIds: number[], savedId: number) => void;
   onAuthExpired: () => void;
 }
 
 export function SavedComparisonsPanel({
   refreshKey,
+  onOpenComparison,
   onAuthExpired,
 }: SavedComparisonsPanelProps) {
   const [records, setRecords] = useState<SavedComparisonRecord[]>([]);
@@ -44,9 +40,7 @@ export function SavedComparisonsPanel({
           return;
         }
         setError(
-          err instanceof Error
-            ? err.message
-            : "Failed to load saved comparisons."
+          err instanceof Error ? err.message : "Failed to load saved comparisons."
         );
       } finally {
         if (!cancelled) setLoading(false);
@@ -58,12 +52,8 @@ export function SavedComparisonsPanel({
     };
   }, [refreshKey, onAuthExpired]);
 
-  async function handleDownload(
-    comparisonId: number,
-    format: "excel" | "pdf"
-  ) {
-    const key = `${comparisonId}-${format}`;
-    setExportingKey(key);
+  async function handleDownload(comparisonId: number, format: "excel" | "pdf") {
+    setExportingKey(`${comparisonId}-${format}`);
     setError(null);
     try {
       await downloadComparisonReport(comparisonId, format);
@@ -72,92 +62,95 @@ export function SavedComparisonsPanel({
         onAuthExpired();
         return;
       }
-      setError(
-        err instanceof Error ? err.message : "Failed to download report."
-      );
+      setError(err instanceof Error ? err.message : "Failed to download report.");
     } finally {
       setExportingKey(null);
     }
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-8">
       <div>
-        <h2 className="text-base font-semibold text-slate-900">
-          Saved Comparisons & Report Exports
-        </h2>
-        <p className="text-xs text-slate-500">
-          All saved product comparison snapshots stored in PostgreSQL.
+        <p className="eyebrow">Archive</p>
+        <h1 className="page-title mt-2">Saved Reports</h1>
+        <p className="mt-2 text-sm text-ink-soft">
+          Saved comparison snapshots, ready to download as Excel or PDF.
         </p>
       </div>
 
       {error && (
-        <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700">
-          <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+        <div className="flex items-start gap-2 rounded-sm border border-burgundy/30 bg-burgundy-soft p-3 text-sm text-burgundy">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
           <span>{error}</span>
         </div>
       )}
 
       {loading ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {Array.from({ length: 2 }).map((_, i) => (
-            <div
-              key={i}
-              className="h-36 rounded-2xl border border-slate-200 bg-white p-5 animate-pulse"
-            />
-          ))}
+        <div className="card p-16 text-center">
+          <div className="mx-auto mb-4 h-7 w-7 animate-spin rounded-full border border-gold border-t-transparent" />
+          <p className="text-sm text-muted">Loading saved reports…</p>
         </div>
       ) : records.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center">
-          <BookmarkCheck className="h-10 w-10 text-slate-300 mx-auto mb-3" />
-          <p className="text-sm font-medium text-slate-700">
-            No saved comparisons yet
-          </p>
-          <p className="text-xs text-slate-500 mt-1">
-            Compare 2 or more products and click &quot;Save &amp; Enable
-            Export&quot; to store them here.
+        <div className="card px-8 py-20 text-center">
+          <span className="gold-rule mx-auto block" />
+          <h3 className="section-title mt-6">No saved reports yet</h3>
+          <p className="mt-2 text-sm text-ink-soft">
+            Compare two or more products and save the comparison to see it here.
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="card divide-y divide-line">
           {records.map((rec) => (
             <div
               key={rec.id}
-              className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs flex flex-col justify-between gap-4"
+              className="flex flex-col gap-4 px-6 py-5 sm:flex-row sm:items-center sm:justify-between"
             >
-              <div>
-                <span className="font-mono text-xs text-slate-400">
-                  Comparison #{rec.id}
-                </span>
-                <h4 className="text-base font-semibold text-slate-900 mt-1">
-                  {rec.title || `Comparison #${rec.id}`}
-                </h4>
-                <p className="text-xs text-slate-500 mt-1">
-                  {rec.items.length} products (
-                  {rec.items.map((it) => it.product_sku).join(", ")}) ·{" "}
+              <div className="min-w-0">
+                <div className="flex items-baseline gap-3">
+                  <span className="font-mono text-xs text-muted">#{rec.id}</span>
+                  <h4 className="truncate font-serif text-lg text-ink">
+                    {rec.title || `Comparison #${rec.id}`}
+                  </h4>
+                </div>
+                <p className="mt-1 text-xs text-ink-soft">
+                  {rec.items.map((it) => it.product_sku).join(" · ")}
+                  <span className="mx-2 text-line-strong">|</span>
                   {new Date(rec.created_at).toLocaleString()}
                 </p>
               </div>
 
-              <div className="flex items-center gap-2 pt-3 border-t border-slate-100">
+              <div className="flex shrink-0 items-center gap-2">
+                {rec.items.length >= 2 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenComparison(
+                        rec.items.map((it) => it.product),
+                        rec.id
+                      )
+                    }
+                    className="btn-outline"
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                    View
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={exportingKey !== null}
                   onClick={() => handleDownload(rec.id, "excel")}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                  className="btn-outline"
                 >
-                  <FileSpreadsheet className="h-3.5 w-3.5" />
-                  <Download className="h-3 w-3" />
+                  <Download className="h-3.5 w-3.5" />
                   Excel
                 </button>
                 <button
                   type="button"
                   disabled={exportingKey !== null}
                   onClick={() => handleDownload(rec.id, "pdf")}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
+                  className="btn-primary"
                 >
-                  <FileText className="h-3.5 w-3.5" />
-                  <Download className="h-3 w-3" />
+                  <Download className="h-3.5 w-3.5" />
                   PDF
                 </button>
               </div>

@@ -7,9 +7,6 @@ import {
   CheckCircle2,
   FileSpreadsheet,
   FileText,
-  Save,
-  Scale,
-  ShieldCheck,
 } from "lucide-react";
 import { ApiError, downloadComparisonReport, saveComparison } from "@/lib/api";
 import type { ComparisonMatrix, SaveComparisonResponse } from "@/types/api";
@@ -91,87 +88,168 @@ export function ComparisonPanel({
     }
   }
 
+  const header = (
+    <div>
+      <p className="eyebrow">Product Comparison</p>
+      <h1 className="page-title mt-2">Comparison</h1>
+    </div>
+  );
+
   if (loading) {
     return (
-      <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center">
-        <div className="h-8 w-8 rounded-full border-2 border-indigo-600 border-t-transparent animate-spin mx-auto mb-3" />
-        <p className="text-sm font-medium text-slate-700">
-          Comparing products and validating compliance...
-        </p>
+      <div className="space-y-8">
+        {header}
+        <div className="card p-16 text-center">
+          <div className="mx-auto mb-4 h-7 w-7 animate-spin rounded-full border border-gold border-t-transparent" />
+          <p className="text-sm text-muted">
+            Comparing products and validating compliance…
+          </p>
+        </div>
       </div>
     );
   }
 
   if (error) {
     return (
-      <div className="rounded-2xl border border-rose-200 bg-rose-50 p-6 space-y-3">
-        <div className="flex items-start gap-2.5 text-sm text-rose-700">
-          <AlertCircle className="h-5 w-5 shrink-0 mt-0.5" />
-          <div>
-            <p className="font-semibold">Unable to compare selected products</p>
-            <p className="mt-1">{error}</p>
+      <div className="space-y-8">
+        {header}
+        <div className="card border-burgundy/30 p-8">
+          <div className="flex items-start gap-3 text-burgundy">
+            <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
+            <div>
+              <p className="section-title !text-burgundy">
+                Unable to compare the selected products
+              </p>
+              <p className="mt-1 text-sm">{error}</p>
+            </div>
           </div>
+          <button
+            type="button"
+            onClick={onGoToProducts}
+            className="btn-outline mt-6"
+          >
+            Back to products
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={onGoToProducts}
-          className="rounded-lg bg-white border border-rose-200 px-3.5 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-100 cursor-pointer"
-        >
-          Back to Products
-        </button>
       </div>
     );
   }
 
   if (!matrix || matrix.products.length === 0) {
     return (
-      <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-14 text-center">
-        <Scale className="h-11 w-11 text-slate-300 mx-auto mb-3" />
-        <h3 className="text-base font-semibold text-slate-800">
-          No active product comparison yet
-        </h3>
-        <p className="text-sm text-slate-500 mt-1 max-w-md mx-auto">
-          Select at least two products from the same category in the Products
-          tab to compare specifications, certificates, and suppliers side by
-          side.
-        </p>
-        <button
-          type="button"
-          onClick={onGoToProducts}
-          className="mt-5 inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-medium text-white shadow-sm hover:bg-indigo-700 cursor-pointer"
-        >
-          Browse Products
-        </button>
+      <div className="space-y-8">
+        {header}
+        <div className="card px-8 py-20 text-center">
+          <span className="gold-rule mx-auto block" />
+          <h3 className="section-title mt-6">No comparison yet</h3>
+          <p className="mx-auto mt-2 max-w-md text-sm text-ink-soft">
+            Select at least two products from the same category to compare
+            their specifications, certificates and suppliers side by side.
+          </p>
+          <button
+            type="button"
+            onClick={onGoToProducts}
+            className="btn-primary mt-8"
+          >
+            Browse products
+          </button>
+        </div>
       </div>
     );
   }
 
+  const { validation } = matrix;
+
   return (
-    <div className="space-y-5">
-      {/* Step 10: Validation Result Banner */}
-      {matrix.validation && (
+    <div className="space-y-8">
+      {/* Header + Actions */}
+      <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
+        <div>
+          <p className="eyebrow">
+            {validation?.category_name ?? "Product"} · {matrix.products.length}{" "}
+            products · {matrix.rows.length} criteria
+          </p>
+          <h1 className="page-title mt-2">Comparison</h1>
+        </div>
+
+        {exportableId ? (
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="inline-flex items-center gap-1.5 text-xs text-forest">
+              <CheckCircle2 className="h-4 w-4" />
+              Saved as #{exportableId}
+            </span>
+            <button
+              type="button"
+              disabled={exporting !== null}
+              onClick={() => handleExport("excel")}
+              className="btn-outline"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5" />
+              {exporting === "excel" ? "Exporting…" : "Excel"}
+            </button>
+            <button
+              type="button"
+              disabled={exporting !== null}
+              onClick={() => handleExport("pdf")}
+              className="btn-primary"
+            >
+              <FileText className="h-3.5 w-3.5" />
+              {exporting === "pdf" ? "Exporting…" : "PDF"}
+            </button>
+          </div>
+        ) : (
+          productIds.length >= 2 && (
+            <form
+              onSubmit={handleSave}
+              className="flex flex-col gap-2 sm:flex-row sm:items-center"
+            >
+              <input
+                type="text"
+                required
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="Comparison title"
+                className="input sm:!w-64"
+              />
+              <button type="submit" disabled={saving} className="btn-primary">
+                {saving ? "Saving…" : "Save comparison"}
+              </button>
+            </form>
+          )
+        )}
+      </div>
+
+      {(saveError || exportError) && (
+        <div className="flex items-start gap-2 rounded-sm border border-burgundy/30 bg-burgundy-soft p-3 text-sm text-burgundy">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>{saveError || exportError}</span>
+        </div>
+      )}
+
+      {/* Validation Summary */}
+      {validation && (
         <div
-          className={`rounded-2xl border p-4 flex items-start gap-3 ${
-            matrix.validation.is_valid
-              ? "border-emerald-200 bg-emerald-50/70 text-emerald-900"
-              : "border-amber-200 bg-amber-50/80 text-amber-900"
+          className={`flex items-start gap-3 border-l-2 px-5 py-4 ${
+            validation.is_valid
+              ? "border-forest bg-forest-soft text-forest"
+              : "border-gold bg-gold-soft text-gold-dark"
           }`}
         >
-          {matrix.validation.is_valid ? (
-            <ShieldCheck className="h-5 w-5 text-emerald-600 shrink-0 mt-0.5" />
+          {validation.is_valid ? (
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
           ) : (
-            <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           )}
-          <div className="text-xs space-y-1">
-            <p className="font-semibold text-sm">
-              {matrix.validation.is_valid
-                ? `Validation Passed — All ${matrix.validation.compared_count} ${matrix.validation.category_name} products meet mandatory requirements`
-                : `Validation Attention — ${matrix.validation.issues.length} compliance issue(s) found`}
+          <div className="text-sm">
+            <p className="font-medium">
+              {validation.is_valid
+                ? `All ${validation.compared_count} products meet the mandatory requirements.`
+                : `${validation.issues.length} compliance issue${validation.issues.length === 1 ? "" : "s"} found.`}
             </p>
-            {matrix.validation.issues.length > 0 && (
-              <ul className="list-disc pl-4 space-y-0.5 text-amber-800">
-                {matrix.validation.issues.map((issue) => (
-                  <li key={issue}>{issue}</li>
+            {validation.issues.length > 0 && (
+              <ul className="mt-1.5 space-y-0.5 text-xs text-ink-soft">
+                {validation.issues.map((issue) => (
+                  <li key={issue}>— {issue}</li>
                 ))}
               </ul>
             )}
@@ -179,116 +257,41 @@ export function ComparisonPanel({
         </div>
       )}
 
-      {/* Save & Export Action Bar */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div>
-            <h2 className="text-base font-semibold text-slate-900">
-              Side-by-Side Product Comparison Matrix
-            </h2>
-            <p className="text-xs text-slate-500">
-              Comparing {matrix.products.length} products across{" "}
-              {matrix.rows.length} criteria.
-            </p>
-          </div>
-
-          {exportableId ? (
-            <div className="flex flex-wrap items-center gap-2.5">
-              <span className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-1.5 text-xs font-medium text-emerald-700">
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                Saved #{exportableId}
-              </span>
-              <button
-                type="button"
-                disabled={exporting !== null}
-                onClick={() => handleExport("excel")}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer transition"
-              >
-                <FileSpreadsheet className="h-3.5 w-3.5" />
-                {exporting === "excel" ? "Exporting..." : "Export Excel"}
-              </button>
-              <button
-                type="button"
-                disabled={exporting !== null}
-                onClick={() => handleExport("pdf")}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50 cursor-pointer transition"
-              >
-                <FileText className="h-3.5 w-3.5" />
-                {exporting === "pdf" ? "Exporting..." : "Export PDF"}
-              </button>
-            </div>
-          ) : (
-            productIds.length >= 2 && (
-              <form
-                onSubmit={handleSave}
-                className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2"
-              >
-                <input
-                  type="text"
-                  required
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  placeholder="Enter comparison title to save..."
-                  className="rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white focus:outline-none sm:w-64"
-                />
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-medium text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50 cursor-pointer transition"
-                >
-                  <Save className="h-3.5 w-3.5" />
-                  {saving ? "Saving..." : "Save & Enable Export"}
-                </button>
-              </form>
-            )
-          )}
-        </div>
-
-        {(saveError || exportError) && (
-          <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700">
-            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-            <span>{saveError || exportError}</span>
-          </div>
-        )}
-      </div>
-
-      {/* Matrix Table */}
-      <div className="rounded-2xl border border-slate-200 bg-white shadow-xs overflow-hidden">
+      {/* Matrix */}
+      <div className="card overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
+          <table className="w-full border-collapse text-left">
             <thead>
-              <tr className="border-b border-slate-200 bg-slate-50/80">
-                <th className="sticky left-0 z-10 bg-slate-50 px-5 py-4 text-xs font-semibold uppercase tracking-wider text-slate-500 min-w-[200px] border-r border-slate-200">
-                  Criterion
+              <tr className="border-b border-line-strong">
+                <th className="sticky left-0 z-10 min-w-[200px] border-r border-line bg-parchment px-6 py-5 align-bottom">
+                  <span className="eyebrow">Criterion</span>
                 </th>
                 {matrix.products.map((col) => (
                   <th
                     key={col.product_id}
-                    className="px-5 py-4 min-w-[220px] align-top border-r border-slate-100 last:border-r-0"
+                    className="min-w-[220px] border-r border-line bg-paper px-6 py-5 align-top font-normal last:border-r-0"
                   >
-                    <div className="font-mono text-xs font-semibold text-indigo-700">
-                      {col.sku}
-                    </div>
-                    <div className="text-sm font-semibold text-slate-900 mt-0.5">
+                    <p className="font-mono text-xs text-muted">{col.sku}</p>
+                    <p className="mt-1 font-serif text-base leading-snug text-ink">
                       {col.product_name}
-                    </div>
-                    <div className="text-xs font-normal text-slate-500 mt-0.5">
+                    </p>
+                    <p className="mt-2 text-xs text-ink-soft">
                       {col.brand} · {col.country}
-                    </div>
-                    <div className="mt-2 inline-flex items-center rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-semibold text-indigo-700">
+                    </p>
+                    <p className="mt-3 text-sm font-semibold text-gold-dark">
                       {col.unit_price}
-                    </div>
+                    </p>
                   </th>
                 ))}
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
-              {matrix.rows.map((row, idx) => (
+            <tbody>
+              {matrix.rows.map((row) => (
                 <tr
                   key={row.criterion}
-                  className={idx % 2 === 0 ? "bg-white" : "bg-slate-50/40"}
+                  className="border-b border-line last:border-b-0"
                 >
-                  <td className="sticky left-0 z-10 bg-inherit px-5 py-3.5 text-xs font-semibold text-slate-700 border-r border-slate-200">
+                  <td className="sticky left-0 z-10 border-r border-line bg-parchment px-6 py-3.5 text-sm text-ink">
                     {row.criterion}
                   </td>
                   {matrix.products.map((col) => {
@@ -296,25 +299,19 @@ export function ComparisonPanel({
                       row.values[String(col.product_id)] ?? "Not Provided";
                     const isMuted =
                       value === "Not Provided" || value === "Not Applicable";
-                    const isMissingAlert =
-                      row.criterion === "Validation Status" &&
-                      value !== "Compliant";
-                    const isCompliant =
-                      row.criterion === "Validation Status" &&
-                      value === "Compliant";
+                    const isStatus = row.criterion === "Validation Status";
+                    const tone = isStatus
+                      ? value === "Compliant"
+                        ? "text-forest font-medium"
+                        : "text-burgundy font-medium"
+                      : isMuted
+                        ? "text-muted italic"
+                        : "text-ink-soft";
 
                     return (
                       <td
                         key={col.product_id}
-                        className={`px-5 py-3.5 text-xs border-r border-slate-100 last:border-r-0 ${
-                          isCompliant
-                            ? "text-emerald-700 font-semibold"
-                            : isMissingAlert
-                              ? "text-amber-700 font-semibold"
-                              : isMuted
-                                ? "text-slate-400 italic"
-                                : "text-slate-800 font-medium"
-                        }`}
+                        className={`border-r border-line bg-paper px-6 py-3.5 text-sm last:border-r-0 ${tone}`}
                       >
                         {value}
                       </td>

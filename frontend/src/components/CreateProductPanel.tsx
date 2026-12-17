@@ -1,14 +1,7 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
-import {
-  AlertCircle,
-  CheckCircle2,
-  Plus,
-  ShieldCheck,
-  Sliders,
-  UserPlus,
-} from "lucide-react";
+import { FormEvent, ReactNode, useEffect, useState } from "react";
+import { AlertCircle, CheckCircle2, Plus } from "lucide-react";
 import {
   ApiError,
   createBrand,
@@ -41,6 +34,58 @@ interface CreateProductPanelProps {
   onAuthExpired: () => void;
 }
 
+type CertState = Record<number, { enabled: boolean; certNumber: string }>;
+
+function Section({
+  numeral,
+  title,
+  description,
+  children,
+}: {
+  numeral: string;
+  title: string;
+  description: string;
+  children: ReactNode;
+}) {
+  return (
+    <section className="grid gap-6 border-t border-line py-10 lg:grid-cols-[260px_1fr]">
+      <div>
+        <p className="font-serif text-2xl text-gold">{numeral}</p>
+        <h3 className="section-title mt-1">{title}</h3>
+        <p className="mt-1.5 text-xs leading-relaxed text-muted">{description}</p>
+      </div>
+      <div>{children}</div>
+    </section>
+  );
+}
+
+function QuickAdd({
+  value,
+  onChange,
+  onAdd,
+  placeholder,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  onAdd: () => void;
+  placeholder: string;
+}) {
+  return (
+    <div className="mt-2 flex gap-2">
+      <input
+        type="text"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        className="input !py-1.5 !text-xs"
+      />
+      <button type="button" onClick={onAdd} className="btn-outline !px-3 !py-1.5">
+        <Plus className="h-3 w-3" />
+      </button>
+    </div>
+  );
+}
+
 export function CreateProductPanel({
   categories,
   classifications,
@@ -52,11 +97,11 @@ export function CreateProductPanel({
   onProductCreated,
   onAuthExpired,
 }: CreateProductPanelProps) {
-  // Core product fields (Steps 1–3)
-  const [categoryId, setCategoryId] = useState<string>(
+  // Product master
+  const [categoryId, setCategoryId] = useState(
     categories[0]?.id ? String(categories[0].id) : ""
   );
-  const [classificationId, setClassificationId] = useState<string>(
+  const [classificationId, setClassificationId] = useState(
     classifications[0]?.id ? String(classifications[0].id) : ""
   );
   const [name, setName] = useState("");
@@ -68,23 +113,19 @@ export function CreateProductPanel({
   const [warrantyPeriod, setWarrantyPeriod] = useState("24 months");
   const [description, setDescription] = useState("");
 
-  // Step 4: Dynamic specs
+  // Specifications & certificates
   const [attributes, setAttributes] = useState<CategoryAttribute[]>([]);
   const [specValues, setSpecValues] = useState<Record<number, string>>({});
-
-  // Step 5: Required certificates
   const [requirements, setRequirements] = useState<ApprovalRequirement[]>([]);
-  const [selectedCerts, setSelectedCerts] = useState<
-    Record<number, { enabled: boolean; certNumber: string }>
-  >({});
+  const [selectedCerts, setSelectedCerts] = useState<CertState>({});
 
-  // Steps 6–7: Brand, Manufacturer, Distributor, Point of Contact
-  const [brandId, setBrandId] = useState<string>("");
-  const [manufacturerId, setManufacturerId] = useState<string>("");
-  const [distributorId, setDistributorId] = useState<string>("");
-  const [contactId, setContactId] = useState<string>("");
+  // Brand, manufacturer, distributor, contact
+  const [brandId, setBrandId] = useState("");
+  const [manufacturerId, setManufacturerId] = useState("");
+  const [distributorId, setDistributorId] = useState("");
+  const [contactId, setContactId] = useState("");
 
-  // Quick-add inline mini forms
+  // Quick-add inputs
   const [newBrandName, setNewBrandName] = useState("");
   const [newMfgName, setNewMfgName] = useState("");
   const [newDistName, setNewDistName] = useState("");
@@ -96,7 +137,6 @@ export function CreateProductPanel({
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  // Load dynamic attributes & certificate requirements when category changes
   useEffect(() => {
     if (!categoryId) return;
     let cancelled = false;
@@ -106,25 +146,16 @@ export function CreateProductPanel({
           fetchCategoryAttributes(Number(categoryId)),
           fetchApprovalRequirements(Number(categoryId)),
         ]);
-        if (!cancelled) {
-          setAttributes(attrs);
-          setRequirements(reqs);
-          const initialCerts: Record<
-            number,
-            { enabled: boolean; certNumber: string }
-          > = {};
-          for (const r of reqs) {
-            initialCerts[r.id] = {
-              enabled: r.is_mandatory,
-              certNumber: "",
-            };
-          }
-          setSelectedCerts(initialCerts);
+        if (cancelled) return;
+        setAttributes(attrs);
+        setRequirements(reqs);
+        const initial: CertState = {};
+        for (const r of reqs) {
+          initial[r.id] = { enabled: r.is_mandatory, certNumber: "" };
         }
+        setSelectedCerts(initial);
       } catch (err) {
-        if (err instanceof ApiError && err.status === 401) {
-          onAuthExpired();
-        }
+        if (err instanceof ApiError && err.status === 401) onAuthExpired();
       }
     }
     loadCategoryConfig();
@@ -136,10 +167,7 @@ export function CreateProductPanel({
   async function handleQuickAddBrand() {
     if (!newBrandName.trim()) return;
     try {
-      const created = await createBrand({
-        name: newBrandName.trim(),
-        country,
-      });
+      const created = await createBrand({ name: newBrandName.trim(), country });
       setNewBrandName("");
       setBrandId(String(created.id));
       onMasterDataCreated();
@@ -173,9 +201,7 @@ export function CreateProductPanel({
   async function handleQuickAddContact() {
     const targetSupplier = distributorId || manufacturerId;
     if (!newPocName.trim() || !targetSupplier) {
-      setError(
-        "Select a Distributor or Manufacturer first before adding a Point of Contact."
-      );
+      setError("Select a distributor or manufacturer before adding a contact.");
       return;
     }
     try {
@@ -232,7 +258,7 @@ export function CreateProductPanel({
         sku: sku.trim(),
         country_of_origin: country.trim(),
         description: description.trim(),
-        unit_price: unitPrice.trim() ? unitPrice.trim() : null,
+        unit_price: unitPrice.trim() || null,
         currency: currency.trim() || "USD",
         delivery_days: deliveryDays.trim() ? Number(deliveryDays) : null,
         warranty_period: warrantyPeriod.trim(),
@@ -240,9 +266,7 @@ export function CreateProductPanel({
         certificates: certs,
       });
 
-      setSuccessMsg(
-        `Product ${created.sku} (${created.name}) created! You can add more products or compare them now.`
-      );
+      setSuccessMsg(`${created.sku} — ${created.name} has been created.`);
       setName("");
       setSku("");
       setDescription("");
@@ -253,77 +277,72 @@ export function CreateProductPanel({
         onAuthExpired();
         return;
       }
-      setError(
-        err instanceof Error ? err.message : "Failed to create product."
-      );
+      setError(err instanceof Error ? err.message : "Failed to create product.");
     } finally {
       setSubmitting(false);
     }
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-6 max-w-5xl mx-auto">
-      <div className="flex items-center justify-between">
+    <form onSubmit={handleSubmit}>
+      <div className="flex flex-col gap-6 pb-10 lg:flex-row lg:items-end lg:justify-between">
         <div>
-          <h2 className="text-lg font-semibold text-slate-900">
-            Create Product Workflow
-          </h2>
-          <p className="text-xs text-slate-500">
-            Category → Classification → Product Master → Specifications →
-            Certificates → Brand & Manufacturer → Distributor & Point of Contact
+          <p className="eyebrow">Product Master</p>
+          <h1 className="page-title mt-2">Add Product</h1>
+          <p className="mt-2 max-w-xl text-sm text-ink-soft">
+            Category, classification, specifications, certificates, brand,
+            manufacturer, distributor and point of contact.
           </p>
         </div>
+        <button type="submit" disabled={submitting} className="btn-primary self-start lg:self-auto">
+          {submitting ? "Saving…" : "Save product"}
+        </button>
       </div>
 
       {error && (
-        <div className="flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-700">
-          <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />
+        <div className="mb-6 flex items-start gap-2.5 rounded-sm border border-burgundy/30 bg-burgundy-soft p-4 text-sm text-burgundy">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
           <span>{error}</span>
         </div>
       )}
-
       {successMsg && (
-        <div className="flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-xs text-emerald-700">
-          <CheckCircle2 className="h-4 w-4 mt-0.5 shrink-0" />
+        <div className="mb-6 flex items-start gap-2.5 rounded-sm border border-forest/30 bg-forest-soft p-4 text-sm text-forest">
+          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
           <span>{successMsg}</span>
         </div>
       )}
 
-      {/* Steps 1–3: Category, Classification & Product Master */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
-        <h3 className="text-sm font-semibold text-slate-900">
-          1. Category, Classification & Product Master
-        </h3>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      {/* I. Product Master */}
+      <Section
+        numeral="I."
+        title="Product details"
+        description="Choose the category and classification, then enter the core product information."
+      >
+        <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
           <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1">
-              Product Category *
-            </label>
+            <label className="field-label">Category *</label>
             <select
               required
               value={categoryId}
               onChange={(e) => setCategoryId(e.target.value)}
-              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900"
+              className="input"
             >
-              <option value="">Select Category</option>
+              <option value="">Select category</option>
               {categories.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {c.name} ({c.code})
+                  {c.name}
                 </option>
               ))}
             </select>
           </div>
-
           <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1">
-              Product Classification
-            </label>
+            <label className="field-label">Classification</label>
             <select
               value={classificationId}
               onChange={(e) => setClassificationId(e.target.value)}
-              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900"
+              className="input"
             >
-              <option value="">Select Grouping</option>
+              <option value="">Select classification</option>
               {classifications.map((cl) => (
                 <option key={cl.id} value={cl.id}>
                   {cl.name}
@@ -331,116 +350,102 @@ export function CreateProductPanel({
               ))}
             </select>
           </div>
-
           <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1">
-              Product Name *
-            </label>
+            <label className="field-label">Product name *</label>
             <input
               type="text"
               required
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder='e.g. Gate Valve 4" Class 300'
-              className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3 py-2 text-xs text-slate-900 focus:bg-white focus:border-indigo-500 focus:outline-none"
+              placeholder="Gate Valve"
+              className="input"
             />
           </div>
-
           <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1">
-              Product Code / SKU *
-            </label>
+            <label className="field-label">Product code *</label>
             <input
               type="text"
               required
               value={sku}
               onChange={(e) => setSku(e.target.value)}
-              placeholder="e.g. GV-011"
-              className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3 py-2 text-xs font-mono text-slate-900 focus:bg-white focus:border-indigo-500 focus:outline-none"
+              placeholder="GV-011"
+              className="input font-mono"
             />
           </div>
-
           <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1">
-              Country of Origin
-            </label>
+            <label className="field-label">Country of origin</label>
             <input
               type="text"
               value={country}
               onChange={(e) => setCountry(e.target.value)}
-              placeholder="e.g. Germany"
-              className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3 py-2 text-xs text-slate-900 focus:bg-white focus:border-indigo-500 focus:outline-none"
+              className="input"
             />
           </div>
-
           <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1">
-              Unit Price ({currency})
-            </label>
-            <div className="flex gap-1.5">
+            <label className="field-label">Unit price</label>
+            <div className="flex gap-2">
               <input
                 type="number"
                 step="0.01"
                 value={unitPrice}
                 onChange={(e) => setUnitPrice(e.target.value)}
-                placeholder="1250.00"
-                className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3 py-2 text-xs text-slate-900 focus:bg-white focus:border-indigo-500 focus:outline-none"
+                placeholder="0.00"
+                className="input"
               />
               <input
                 type="text"
                 value={currency}
                 onChange={(e) => setCurrency(e.target.value.toUpperCase())}
-                className="w-16 rounded-xl border border-slate-200 bg-slate-50/50 px-2 py-2 text-xs uppercase text-center"
+                className="input !w-20 text-center uppercase"
               />
             </div>
           </div>
-
           <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1">
-              Delivery (Days)
-            </label>
+            <label className="field-label">Delivery (days)</label>
             <input
               type="number"
               min={0}
               value={deliveryDays}
               onChange={(e) => setDeliveryDays(e.target.value)}
-              placeholder="14"
-              className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3 py-2 text-xs text-slate-900 focus:bg-white focus:border-indigo-500 focus:outline-none"
+              className="input"
             />
           </div>
-
           <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1">
-              Warranty Period
-            </label>
+            <label className="field-label">Warranty</label>
             <input
               type="text"
               value={warrantyPeriod}
               onChange={(e) => setWarrantyPeriod(e.target.value)}
-              placeholder="24 months"
-              className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3 py-2 text-xs text-slate-900 focus:bg-white focus:border-indigo-500 focus:outline-none"
+              className="input"
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <label className="field-label">Description</label>
+            <textarea
+              rows={3}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              className="input resize-none"
             />
           </div>
         </div>
-      </div>
+      </Section>
 
-      {/* Step 4: Technical Specifications */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
-        <div className="flex items-center gap-2">
-          <Sliders className="h-4 w-4 text-indigo-600" />
-          <h3 className="text-sm font-semibold text-slate-900">
-            2. Configure Technical Specifications
-          </h3>
-        </div>
+      {/* II. Specifications */}
+      <Section
+        numeral="II."
+        title="Technical specifications"
+        description="Specification fields are configured per category."
+      >
         {attributes.length === 0 ? (
-          <p className="text-xs text-slate-400">
-            No configured specification attributes for this category yet.
+          <p className="text-sm italic text-muted">
+            No specification fields are configured for this category.
           </p>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
             {attributes.map((attr) => (
               <div key={attr.id}>
-                <label className="block text-xs font-medium text-slate-600 mb-1">
+                <label className="field-label">
                   {attr.name}
                   {attr.unit ? ` (${attr.unit})` : ""}
                   {attr.is_required ? " *" : ""}
@@ -450,64 +455,52 @@ export function CreateProductPanel({
                   required={attr.is_required}
                   value={specValues[attr.id] || ""}
                   onChange={(e) =>
-                    setSpecValues((prev) => ({
-                      ...prev,
-                      [attr.id]: e.target.value,
-                    }))
+                    setSpecValues((prev) => ({ ...prev, [attr.id]: e.target.value }))
                   }
-                  placeholder={`Enter ${attr.name.toLowerCase()}`}
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3 py-2 text-xs text-slate-900 focus:bg-white focus:border-indigo-500 focus:outline-none"
+                  className="input"
                 />
               </div>
             ))}
           </div>
         )}
-      </div>
+      </Section>
 
-      {/* Step 5: Required Certificates */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
-        <div className="flex items-center gap-2">
-          <ShieldCheck className="h-4 w-4 text-emerald-600" />
-          <h3 className="text-sm font-semibold text-slate-900">
-            3. Assign Required Certificates
-          </h3>
-        </div>
+      {/* III. Certificates */}
+      <Section
+        numeral="III."
+        title="Certificates"
+        description="Mandatory certificates for the category are pre-selected."
+      >
         {requirements.length === 0 ? (
-          <p className="text-xs text-slate-400">
-            No certificate requirements configured for this category.
+          <p className="text-sm italic text-muted">
+            No certificate requirements for this category.
           </p>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="divide-y divide-line border-y border-line">
             {requirements.map((req) => {
-              const state = selectedCerts[req.id] || {
-                enabled: false,
-                certNumber: "",
-              };
+              const state = selectedCerts[req.id] || { enabled: false, certNumber: "" };
               return (
                 <div
                   key={req.id}
-                  className="rounded-xl border border-slate-200 p-3.5 space-y-2"
+                  className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between"
                 >
-                  <label className="flex items-center justify-between gap-2 cursor-pointer">
-                    <span className="flex items-center gap-2 text-xs font-semibold text-slate-800">
-                      <input
-                        type="checkbox"
-                        checked={state.enabled}
-                        onChange={(e) =>
-                          setSelectedCerts((prev) => ({
-                            ...prev,
-                            [req.id]: { ...state, enabled: e.target.checked },
-                          }))
-                        }
-                        className="rounded border-slate-300 text-indigo-600"
-                      />
-                      {req.approval_code} — {req.name}
+                  <label className="flex cursor-pointer items-center gap-3">
+                    <input
+                      type="checkbox"
+                      checked={state.enabled}
+                      onChange={(e) =>
+                        setSelectedCerts((prev) => ({
+                          ...prev,
+                          [req.id]: { ...state, enabled: e.target.checked },
+                        }))
+                      }
+                      className="h-4 w-4 accent-navy"
+                    />
+                    <span className="text-sm text-ink">
+                      {req.approval_code}
+                      <span className="ml-2 text-xs text-muted">{req.name}</span>
                     </span>
-                    {req.is_mandatory && (
-                      <span className="rounded bg-amber-50 border border-amber-200 px-1.5 py-0.5 text-[10px] font-medium text-amber-700">
-                        Mandatory
-                      </span>
-                    )}
+                    {req.is_mandatory && <span className="tag !text-gold-dark">Mandatory</span>}
                   </label>
                   {state.enabled && (
                     <input
@@ -519,8 +512,8 @@ export function CreateProductPanel({
                           [req.id]: { ...state, certNumber: e.target.value },
                         }))
                       }
-                      placeholder="Certificate number (auto-generated if blank)"
-                      className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-mono"
+                      placeholder="Certificate number"
+                      className="input font-mono !text-xs sm:!w-56"
                     />
                   )}
                 </div>
@@ -528,191 +521,126 @@ export function CreateProductPanel({
             })}
           </div>
         )}
-      </div>
+      </Section>
 
-      {/* Steps 6–7: Brand, Manufacturer, Distributor & Point of Contact */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-5">
-        <h3 className="text-sm font-semibold text-slate-900">
-          4. Brand, Manufacturer, Distributor & Point of Contact
-        </h3>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {/* Brand */}
-          <div className="space-y-2">
-            <label className="block text-xs font-medium text-slate-600">
-              Brand
-            </label>
-            <select
-              value={brandId}
-              onChange={(e) => setBrandId(e.target.value)}
-              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
-            >
-              <option value="">Select Brand</option>
+      {/* IV. Brand & Suppliers */}
+      <Section
+        numeral="IV."
+        title="Brand & suppliers"
+        description="Link the brand, manufacturer, distributor and point of contact. Add new entries inline."
+      >
+        <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
+          <div>
+            <label className="field-label">Brand</label>
+            <select value={brandId} onChange={(e) => setBrandId(e.target.value)} className="input">
+              <option value="">Select brand</option>
               {brands.map((b) => (
                 <option key={b.id} value={b.id}>
                   {b.name}
                 </option>
               ))}
             </select>
-            <div className="flex gap-1.5">
-              <input
-                type="text"
-                value={newBrandName}
-                onChange={(e) => setNewBrandName(e.target.value)}
-                placeholder="Quick add brand..."
-                className="flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs"
-              />
-              <button
-                type="button"
-                onClick={handleQuickAddBrand}
-                className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-200 cursor-pointer"
-              >
-                <Plus className="h-3 w-3" />
-                Add
-              </button>
-            </div>
+            <QuickAdd
+              value={newBrandName}
+              onChange={setNewBrandName}
+              onAdd={handleQuickAddBrand}
+              placeholder="New brand"
+            />
           </div>
-
-          {/* Manufacturer */}
-          <div className="space-y-2">
-            <label className="block text-xs font-medium text-slate-600">
-              Manufacturer (OEM)
-            </label>
+          <div>
+            <label className="field-label">Manufacturer</label>
             <select
               value={manufacturerId}
               onChange={(e) => setManufacturerId(e.target.value)}
-              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
+              className="input"
             >
-              <option value="">Select Manufacturer</option>
+              <option value="">Select manufacturer</option>
               {manufacturers.map((m) => (
                 <option key={m.id} value={m.id}>
-                  {m.supplier_name} ({m.country || "—"})
+                  {m.supplier_name}
                 </option>
               ))}
             </select>
-            <div className="flex gap-1.5">
-              <input
-                type="text"
-                value={newMfgName}
-                onChange={(e) => setNewMfgName(e.target.value)}
-                placeholder="Quick add manufacturer..."
-                className="flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs"
-              />
-              <button
-                type="button"
-                onClick={() => handleQuickAddSupplier("oem")}
-                className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-200 cursor-pointer"
-              >
-                <Plus className="h-3 w-3" />
-                Add
-              </button>
-            </div>
+            <QuickAdd
+              value={newMfgName}
+              onChange={setNewMfgName}
+              onAdd={() => handleQuickAddSupplier("oem")}
+              placeholder="New manufacturer"
+            />
           </div>
-
-          {/* Distributor */}
-          <div className="space-y-2">
-            <label className="block text-xs font-medium text-slate-600">
-              Distributor
-            </label>
+          <div>
+            <label className="field-label">Distributor</label>
             <select
               value={distributorId}
               onChange={(e) => setDistributorId(e.target.value)}
-              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
+              className="input"
             >
-              <option value="">Select Distributor</option>
+              <option value="">Select distributor</option>
               {distributors.map((d) => (
                 <option key={d.id} value={d.id}>
-                  {d.supplier_name} ({d.country || "—"})
+                  {d.supplier_name}
                 </option>
               ))}
             </select>
-            <div className="flex gap-1.5">
-              <input
-                type="text"
-                value={newDistName}
-                onChange={(e) => setNewDistName(e.target.value)}
-                placeholder="Quick add distributor..."
-                className="flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs"
-              />
-              <button
-                type="button"
-                onClick={() => handleQuickAddSupplier("distributor")}
-                className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-200 cursor-pointer"
-              >
-                <Plus className="h-3 w-3" />
-                Add
-              </button>
-            </div>
+            <QuickAdd
+              value={newDistName}
+              onChange={setNewDistName}
+              onAdd={() => handleQuickAddSupplier("distributor")}
+              placeholder="New distributor"
+            />
           </div>
         </div>
 
-        {/* Point of Contact */}
-        <div className="pt-4 border-t border-slate-100 space-y-3">
-          <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
-            <UserPlus className="h-3.5 w-3.5 text-indigo-600" />
-            Point of Contact
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <select
-              value={contactId}
-              onChange={(e) => setContactId(e.target.value)}
-              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
-            >
-              <option value="">Select Existing Contact</option>
+        <div className="mt-8 border-t border-line pt-6">
+          <label className="field-label">Point of contact</label>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <select value={contactId} onChange={(e) => setContactId(e.target.value)} className="input">
+              <option value="">Select contact</option>
               {contacts.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {c.name} — {c.supplier_name} ({c.email || c.phone || "—"})
+                  {c.name} — {c.supplier_name}
                 </option>
               ))}
             </select>
-
-            <div className="grid grid-cols-3 gap-1.5">
+            <div className="flex gap-2">
               <input
                 type="text"
                 value={newPocName}
                 onChange={(e) => setNewPocName(e.target.value)}
-                placeholder="Name (John)"
-                className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs"
+                placeholder="Name"
+                className="input !text-xs"
               />
               <input
                 type="email"
                 value={newPocEmail}
                 onChange={(e) => setNewPocEmail(e.target.value)}
                 placeholder="Email"
-                className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs"
+                className="input !text-xs"
               />
-              <div className="flex gap-1">
-                <input
-                  type="text"
-                  value={newPocPhone}
-                  onChange={(e) => setNewPocPhone(e.target.value)}
-                  placeholder="Phone"
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs"
-                />
-                <button
-                  type="button"
-                  onClick={handleQuickAddContact}
-                  className="rounded-lg bg-slate-100 px-2 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-200 cursor-pointer shrink-0"
-                >
-                  +
-                </button>
-              </div>
+              <input
+                type="text"
+                value={newPocPhone}
+                onChange={(e) => setNewPocPhone(e.target.value)}
+                placeholder="Phone"
+                className="input !text-xs"
+              />
+              <button
+                type="button"
+                onClick={handleQuickAddContact}
+                className="btn-outline shrink-0 !px-3"
+              >
+                <Plus className="h-3 w-3" />
+              </button>
             </div>
           </div>
         </div>
-      </div>
+      </Section>
 
-      <div className="flex justify-end">
-        <button
-          type="submit"
-          disabled={submitting}
-          className="inline-flex items-center gap-2 rounded-xl bg-amber-500 px-6 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-amber-600 disabled:opacity-50 cursor-pointer transition"
-        >
-          <Plus className="h-4 w-4" />
-          {submitting ? "Creating Product..." : "Create Product"}
+      <div className="flex justify-end border-t border-line pt-8">
+        <button type="submit" disabled={submitting} className="btn-primary !px-8 !py-3">
+          {submitting ? "Saving…" : "Save product"}
         </button>
       </div>
     </form>
   );
 }
-

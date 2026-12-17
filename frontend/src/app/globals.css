@@ -1,20 +1,92 @@
 @import "tailwindcss";
 
-:root {
-  --background: #f8fafc;
-  --foreground: #0f172a;
-}
+/* =======================================================================
+   Classic & Elegant Design Tokens
+   ======================================================================= */
+@theme {
+  --color-ivory: #f8f6f1;
+  --color-paper: #ffffff;
+  --color-parchment: #f2eee5;
+  --color-ink: #1b1f27;
+  --color-ink-soft: #474c57;
+  --color-muted: #8b8f98;
+  --color-line: #e5dfd3;
+  --color-line-strong: #d6cebd;
+  --color-navy: #1e2a3d;
+  --color-navy-deep: #141c2a;
+  --color-gold: #a5814b;
+  --color-gold-dark: #876737;
+  --color-gold-soft: #f4ede0;
+  --color-forest: #3e6b52;
+  --color-forest-soft: #ebf2ed;
+  --color-burgundy: #8e3b3b;
+  --color-burgundy-soft: #f6ecea;
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
-    "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
-    "Liberation Mono", "Courier New", monospace;
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+  --font-serif: "Iowan Old Style", "Palatino Linotype", Palatino,
+    "Book Antiqua", Georgia, "Times New Roman", serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono",
+    monospace;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
+  background: var(--color-ivory);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: var(--color-gold-soft);
+  color: var(--color-ink);
+}
+
+/* =======================================================================
+   Reusable Component Styles (Tailwind v4 compatible)
+   ======================================================================= */
+@layer components {
+  .card {
+    @apply rounded-md border border-line bg-paper shadow-[0_2px_12px_-4px_rgba(27,31,39,0.06)];
+  }
+
+  .eyebrow {
+    @apply text-[10px] font-semibold uppercase tracking-[0.2em] text-muted;
+  }
+
+  .page-title {
+    @apply font-serif text-3xl font-normal tracking-tight text-ink;
+  }
+
+  .section-title {
+    @apply font-serif text-lg font-normal text-ink;
+  }
+
+  .gold-rule {
+    @apply h-px w-10 bg-gold;
+  }
+
+  .field-label {
+    @apply mb-1.5 block text-[11px] font-medium uppercase tracking-[0.12em] text-ink-soft;
+  }
+
+  .input {
+    @apply w-full rounded-sm border border-line bg-paper px-3 py-2 text-sm text-ink transition placeholder:text-muted/70 focus:border-gold focus:ring-1 focus:ring-gold/30 focus:outline-none;
+  }
+
+  .btn-primary {
+    @apply inline-flex cursor-pointer items-center justify-center gap-2 rounded-sm bg-navy px-4 py-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-ivory transition hover:bg-navy-deep disabled:cursor-not-allowed disabled:opacity-40;
+  }
+
+  .btn-gold {
+    @apply inline-flex cursor-pointer items-center justify-center gap-2 rounded-sm bg-gold px-4 py-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-paper transition hover:bg-gold-dark disabled:cursor-not-allowed disabled:opacity-40;
+  }
+
+  .btn-outline {
+    @apply inline-flex cursor-pointer items-center justify-center gap-2 rounded-sm border border-line-strong bg-paper px-4 py-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-soft transition hover:border-gold hover:text-ink disabled:cursor-not-allowed disabled:opacity-40;
+  }
+
+  .tag {
+    @apply inline-flex items-center gap-1 rounded-sm border border-line bg-parchment px-2 py-0.5 text-[10px] font-medium uppercase tracking-[0.1em] text-ink-soft;
+  }
 }
