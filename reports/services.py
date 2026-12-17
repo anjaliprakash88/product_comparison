@@ -22,22 +22,21 @@ def generate_comparison_excel(comparison):
     ws = wb.active
     ws.title = "Comparison"
 
-    # Uses already-prefetched items from selector without triggering an extra query
     items = list(comparison.items.all())
     headers = ["Criterion"] + [
-        item.supplier_offer.supplier_product.supplier.supplier_name for item in items
+        f"{item.product.sku} - {item.product.name}" for item in items
     ]
     ws.append(headers)
 
     criteria = []
     for item in items:
-        for key in (item.offer_snapshot or {}).keys():
+        for key in (item.snapshot or {}).keys():
             if key not in criteria:
                 criteria.append(key)
 
     for criterion in criteria:
         row = [criterion] + [
-            (item.offer_snapshot or {}).get(criterion, "Not Provided") for item in items
+            (item.snapshot or {}).get(criterion, "Not Provided") for item in items
         ]
         ws.append(row)
 
@@ -52,24 +51,22 @@ def generate_comparison_excel(comparison):
 # =======================================================================
 def generate_comparison_pdf(comparison) -> bytes:
     items = list(comparison.items.all())
-    suppliers = [
-        item.supplier_offer.supplier_product.supplier.supplier_name for item in items
-    ]
+    product_labels = [f"{item.product.sku}" for item in items]
     criteria = []
     for item in items:
-        for key in (item.offer_snapshot or {}).keys():
+        for key in (item.snapshot or {}).keys():
             if key not in criteria:
                 criteria.append(key)
 
     lines = [
-        f"Comparison Report: {comparison.comparison_name}",
-        "Suppliers: " + " | ".join(suppliers),
+        f"Comparison Report: {comparison.title or f'Comparison #{comparison.id}'}",
+        "Products: " + " | ".join(product_labels),
         "-" * 70,
     ]
     for criterion in criteria:
         vals = [
-            f"{sup}: {(item.offer_snapshot or {}).get(criterion, 'Not Provided')}"
-            for sup, item in zip(suppliers, items)
+            f"{label}: {(item.snapshot or {}).get(criterion, 'Not Provided')}"
+            for label, item in zip(product_labels, items)
         ]
         lines.append(f"{criterion}: " + " ; ".join(vals))
 

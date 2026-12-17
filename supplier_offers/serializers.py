@@ -1,4 +1,5 @@
 from rest_framework import serializers
+from accreditations.services import summarize_product_certificates
 from supplier_offers.models import SupplierOffer
 
 
@@ -7,6 +8,8 @@ from supplier_offers.models import SupplierOffer
 # =======================================================================
 class OfferFilterRequestSerializer(serializers.Serializer):
     category_id = serializers.IntegerField(required=False, allow_null=True)
+    classification_id = serializers.IntegerField(required=False, allow_null=True)
+    brand_id = serializers.IntegerField(required=False, allow_null=True)
     product_id = serializers.IntegerField(required=False, allow_null=True)
     search = serializers.CharField(required=False, allow_blank=True)
     currency = serializers.CharField(required=False, allow_blank=True)
@@ -30,9 +33,8 @@ class OfferFilterRequestSerializer(serializers.Serializer):
         child=serializers.ListField(child=serializers.CharField()),
         required=False,
     )
-    accreditation_type_id = serializers.IntegerField(required=False, allow_null=True)
     certification_status = serializers.ChoiceField(
-        choices=["valid", "expired", "pending"], required=False, allow_null=True
+        choices=["valid", "expired"], required=False, allow_null=True
     )
     mandatory_only = serializers.BooleanField(required=False, default=False)
     sort_by = serializers.CharField(required=False, default="unit_price")
@@ -52,11 +54,31 @@ class SupplierOfferItemSerializer(serializers.ModelSerializer):
         source="supplier_product.product_id", read_only=True
     )
     product_name = serializers.CharField(
-        source="supplier_product.product.product_name", read_only=True
+        source="supplier_product.product.name", read_only=True
+    )
+    product_sku = serializers.CharField(
+        source="supplier_product.product.sku", read_only=True
+    )
+    classification_name = serializers.CharField(
+        source="supplier_product.product.classification.name",
+        read_only=True,
+        default=None,
+    )
+    brand_name = serializers.CharField(
+        source="supplier_product.product.brand.name", read_only=True, default=None
+    )
+    manufacturer_name = serializers.CharField(
+        source="supplier_product.product.manufacturer.supplier_name",
+        read_only=True,
+        default=None,
+    )
+    country = serializers.CharField(
+        source="supplier_product.product.country_of_origin", read_only=True
     )
     model_number = serializers.CharField(
         source="supplier_product.model_number", read_only=True
     )
+    certificates_summary = serializers.SerializerMethodField()
 
     class Meta:
         model = SupplierOffer
@@ -64,6 +86,11 @@ class SupplierOfferItemSerializer(serializers.ModelSerializer):
             "id",
             "product_id",
             "product_name",
+            "product_sku",
+            "classification_name",
+            "brand_name",
+            "manufacturer_name",
+            "country",
             "supplier_name",
             "supplier_type",
             "model_number",
@@ -76,4 +103,8 @@ class SupplierOfferItemSerializer(serializers.ModelSerializer):
             "stock_availability",
             "valid_until",
             "offer_status",
+            "certificates_summary",
         ]
+
+    def get_certificates_summary(self, obj):
+        return summarize_product_certificates(obj.supplier_product.product)

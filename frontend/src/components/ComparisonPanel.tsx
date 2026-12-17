@@ -3,41 +3,39 @@
 import { FormEvent, useState } from "react";
 import {
   AlertCircle,
+  AlertTriangle,
   CheckCircle2,
   FileSpreadsheet,
   FileText,
   Save,
   Scale,
+  ShieldCheck,
 } from "lucide-react";
 import { ApiError, downloadComparisonReport, saveComparison } from "@/lib/api";
-import type {
-  ComparisonMatrix,
-  SaveComparisonResponse,
-  SavedComparisonRecord,
-} from "@/types/api";
+import type { ComparisonMatrix, SaveComparisonResponse } from "@/types/api";
 
 interface ComparisonPanelProps {
   matrix: ComparisonMatrix | null;
-  offerIds: number[];
+  productIds: number[];
   loading: boolean;
   error: string | null;
   activeSavedId: number | null;
-  onSaved: (record: SavedComparisonRecord) => void;
-  onGoToOffers: () => void;
+  onSaved: (res: SaveComparisonResponse) => void;
+  onGoToProducts: () => void;
   onAuthExpired: () => void;
 }
 
 export function ComparisonPanel({
   matrix,
-  offerIds,
+  productIds,
   loading,
   error,
   activeSavedId,
   onSaved,
-  onGoToOffers,
+  onGoToProducts,
   onAuthExpired,
 }: ComparisonPanelProps) {
-  const [comparisonName, setComparisonName] = useState("");
+  const [title, setTitle] = useState("");
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedResult, setSavedResult] = useState<SaveComparisonResponse | null>(
@@ -50,24 +48,17 @@ export function ComparisonPanel({
 
   async function handleSave(e: FormEvent) {
     e.preventDefault();
-    if (!comparisonName.trim() || offerIds.length < 2) return;
+    if (!title.trim() || productIds.length < 2) return;
     setSaving(true);
     setSaveError(null);
     try {
       const res = await saveComparison({
-        comparison_name: comparisonName.trim(),
-        offer_ids: offerIds,
+        title: title.trim(),
+        product_ids: productIds,
       });
       setSavedResult(res);
-      setComparisonName("");
-      onSaved({
-        comparison_id: res.comparison_id,
-        comparison_name: res.comparison_name,
-        status: res.status,
-        saved_at: new Date().toISOString(),
-        offer_count: res.matrix.offers.length,
-        matrix: res.matrix,
-      });
+      setTitle("");
+      onSaved(res);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         onAuthExpired();
@@ -105,7 +96,7 @@ export function ComparisonPanel({
       <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center">
         <div className="h-8 w-8 rounded-full border-2 border-indigo-600 border-t-transparent animate-spin mx-auto mb-3" />
         <p className="text-sm font-medium text-slate-700">
-          Building comparison matrix...
+          Comparing products and validating compliance...
         </p>
       </div>
     );
@@ -117,54 +108,86 @@ export function ComparisonPanel({
         <div className="flex items-start gap-2.5 text-sm text-rose-700">
           <AlertCircle className="h-5 w-5 shrink-0 mt-0.5" />
           <div>
-            <p className="font-semibold">Unable to compare selected offers</p>
+            <p className="font-semibold">Unable to compare selected products</p>
             <p className="mt-1">{error}</p>
           </div>
         </div>
         <button
           type="button"
-          onClick={onGoToOffers}
+          onClick={onGoToProducts}
           className="rounded-lg bg-white border border-rose-200 px-3.5 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-100 cursor-pointer"
         >
-          Back to Supplier Offers
+          Back to Products
         </button>
       </div>
     );
   }
 
-  if (!matrix || matrix.offers.length === 0) {
+  if (!matrix || matrix.products.length === 0) {
     return (
       <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-14 text-center">
         <Scale className="h-11 w-11 text-slate-300 mx-auto mb-3" />
         <h3 className="text-base font-semibold text-slate-800">
-          No active comparison yet
+          No active product comparison yet
         </h3>
         <p className="text-sm text-slate-500 mt-1 max-w-md mx-auto">
-          Select at least two active offers from the same product category in
-          the Supplier Offers tab to compare them side by side.
+          Select at least two products from the same category in the Products
+          tab to compare specifications, certificates, and suppliers side by
+          side.
         </p>
         <button
           type="button"
-          onClick={onGoToOffers}
+          onClick={onGoToProducts}
           className="mt-5 inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-medium text-white shadow-sm hover:bg-indigo-700 cursor-pointer"
         >
-          Browse Supplier Offers
+          Browse Products
         </button>
       </div>
     );
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
+      {/* Step 10: Validation Result Banner */}
+      {matrix.validation && (
+        <div
+          className={`rounded-2xl border p-4 flex items-start gap-3 ${
+            matrix.validation.is_valid
+              ? "border-emerald-200 bg-emerald-50/70 text-emerald-900"
+              : "border-amber-200 bg-amber-50/80 text-amber-900"
+          }`}
+        >
+          {matrix.validation.is_valid ? (
+            <ShieldCheck className="h-5 w-5 text-emerald-600 shrink-0 mt-0.5" />
+          ) : (
+            <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
+          )}
+          <div className="text-xs space-y-1">
+            <p className="font-semibold text-sm">
+              {matrix.validation.is_valid
+                ? `Validation Passed — All ${matrix.validation.compared_count} ${matrix.validation.category_name} products meet mandatory requirements`
+                : `Validation Attention — ${matrix.validation.issues.length} compliance issue(s) found`}
+            </p>
+            {matrix.validation.issues.length > 0 && (
+              <ul className="list-disc pl-4 space-y-0.5 text-amber-800">
+                {matrix.validation.issues.map((issue) => (
+                  <li key={issue}>{issue}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Save & Export Action Bar */}
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
             <h2 className="text-base font-semibold text-slate-900">
-              Side-by-Side Comparison Matrix
+              Side-by-Side Product Comparison Matrix
             </h2>
             <p className="text-xs text-slate-500">
-              Comparing {matrix.offers.length} supplier offers across{" "}
+              Comparing {matrix.products.length} products across{" "}
               {matrix.rows.length} criteria.
             </p>
           </div>
@@ -195,7 +218,7 @@ export function ComparisonPanel({
               </button>
             </div>
           ) : (
-            offerIds.length >= 2 && (
+            productIds.length >= 2 && (
               <form
                 onSubmit={handleSave}
                 className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2"
@@ -203,10 +226,10 @@ export function ComparisonPanel({
                 <input
                   type="text"
                   required
-                  value={comparisonName}
-                  onChange={(e) => setComparisonName(e.target.value)}
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
                   placeholder="Enter comparison title to save..."
-                  className="rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 sm:w-64"
+                  className="rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white focus:outline-none sm:w-64"
                 />
                 <button
                   type="submit"
@@ -238,16 +261,19 @@ export function ComparisonPanel({
                 <th className="sticky left-0 z-10 bg-slate-50 px-5 py-4 text-xs font-semibold uppercase tracking-wider text-slate-500 min-w-[200px] border-r border-slate-200">
                   Criterion
                 </th>
-                {matrix.offers.map((col) => (
+                {matrix.products.map((col) => (
                   <th
-                    key={col.offer_id}
+                    key={col.product_id}
                     className="px-5 py-4 min-w-[220px] align-top border-r border-slate-100 last:border-r-0"
                   >
-                    <div className="text-sm font-semibold text-slate-900">
-                      {col.supplier_name}
+                    <div className="font-mono text-xs font-semibold text-indigo-700">
+                      {col.sku}
+                    </div>
+                    <div className="text-sm font-semibold text-slate-900 mt-0.5">
+                      {col.product_name}
                     </div>
                     <div className="text-xs font-normal text-slate-500 mt-0.5">
-                      Offer #{col.offer_id} · {col.model_number}
+                      {col.brand} · {col.country}
                     </div>
                     <div className="mt-2 inline-flex items-center rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-semibold text-indigo-700">
                       {col.unit_price}
@@ -265,19 +291,29 @@ export function ComparisonPanel({
                   <td className="sticky left-0 z-10 bg-inherit px-5 py-3.5 text-xs font-semibold text-slate-700 border-r border-slate-200">
                     {row.criterion}
                   </td>
-                  {matrix.offers.map((col) => {
+                  {matrix.products.map((col) => {
                     const value =
-                      row.values[String(col.offer_id)] ?? "Not Provided";
+                      row.values[String(col.product_id)] ?? "Not Provided";
                     const isMuted =
                       value === "Not Provided" || value === "Not Applicable";
+                    const isMissingAlert =
+                      row.criterion === "Validation Status" &&
+                      value !== "Compliant";
+                    const isCompliant =
+                      row.criterion === "Validation Status" &&
+                      value === "Compliant";
 
                     return (
                       <td
-                        key={col.offer_id}
+                        key={col.product_id}
                         className={`px-5 py-3.5 text-xs border-r border-slate-100 last:border-r-0 ${
-                          isMuted
-                            ? "text-slate-400 italic"
-                            : "text-slate-800 font-medium"
+                          isCompliant
+                            ? "text-emerald-700 font-semibold"
+                            : isMissingAlert
+                              ? "text-amber-700 font-semibold"
+                              : isMuted
+                                ? "text-slate-400 italic"
+                                : "text-slate-800 font-medium"
                         }`}
                       >
                         {value}
@@ -293,4 +329,3 @@ export function ComparisonPanel({
     </div>
   );
 }
-

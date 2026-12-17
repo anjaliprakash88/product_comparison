@@ -39,7 +39,7 @@ export function LoginView({ onSuccess }: LoginViewProps) {
       <div className="w-full max-w-md">
         <div className="bg-white border border-slate-200/80 rounded-2xl shadow-xl shadow-slate-200/60 p-8">
           <div className="flex items-center gap-3 mb-6">
-            <div className="h-11 w-11 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-sm">
+            <div className="h-11 w-11 rounded-full bg-[#111827] border-2 border-amber-400 text-amber-400 flex items-center justify-center shadow-sm">
               <Scale className="h-5 w-5" />
             </div>
             <div>
@@ -115,7 +115,7 @@ export function LoginView({ onSuccess }: LoginViewProps) {
             <button
               type="submit"
               disabled={submitting}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-medium text-white shadow-sm hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 disabled:opacity-60 disabled:cursor-not-allowed transition cursor-pointer"
+              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-amber-500 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-amber-600 focus:outline-none focus:ring-2 focus:ring-amber-500/40 disabled:opacity-60 disabled:cursor-not-allowed transition cursor-pointer"
             >
               {submitting ? "Signing in..." : "Sign in"}
               {!submitting && <ArrowRight className="h-4 w-4" />}

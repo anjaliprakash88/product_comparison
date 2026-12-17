@@ -1,13 +1,19 @@
 import type {
+  ApprovalRequirement,
   AuthSession,
+  Brand,
+  CategoryAttribute,
   ComparisonMatrix,
-  FilteredOffersResponse,
-  OfferFilterRequest,
+  CreateProductPayload,
   PaginatedResponse,
+  PointOfContact,
   Product,
   ProductCategory,
+  ProductClassification,
   SaveComparisonResponse,
-  SpecificationAttribute,
+  SavedComparisonRecord,
+  Supplier,
+  SupplierType,
 } from "@/types/api";
 
 export class ApiError extends Error {
@@ -84,28 +90,122 @@ export function logout(): Promise<{ authenticated: boolean }> {
   });
 }
 
-// Categories & Products
+// Master Data: Categories, Classifications, Brands
 export function fetchCategories(
-  page = 1,
   pageSize = 100
 ): Promise<PaginatedResponse<ProductCategory>> {
-  const params = new URLSearchParams({
-    page: String(page),
-    page_size: String(pageSize),
-  });
   return requestJson<PaginatedResponse<ProductCategory>>(
-    `/api/backend/categories?${params.toString()}`
+    `/api/backend/categories?page_size=${pageSize}`
   );
 }
 
+export function fetchClassifications(
+  pageSize = 100
+): Promise<PaginatedResponse<ProductClassification>> {
+  return requestJson<PaginatedResponse<ProductClassification>>(
+    `/api/backend/classifications?page_size=${pageSize}`
+  );
+}
+
+export function fetchBrands(
+  pageSize = 100
+): Promise<PaginatedResponse<Brand>> {
+  return requestJson<PaginatedResponse<Brand>>(
+    `/api/backend/brands?page_size=${pageSize}`
+  );
+}
+
+export function createBrand(payload: {
+  name: string;
+  country?: string;
+}): Promise<Brand> {
+  return requestJson<Brand>("/api/backend/brands", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+// Suppliers (Manufacturers & Distributors) + Point of Contact
+export function fetchSuppliers(
+  supplierType?: SupplierType
+): Promise<PaginatedResponse<Supplier>> {
+  const params = new URLSearchParams({ page_size: "100" });
+  if (supplierType) params.set("supplier_type", supplierType);
+  return requestJson<PaginatedResponse<Supplier>>(
+    `/api/backend/suppliers?${params.toString()}`
+  );
+}
+
+export function createSupplier(payload: {
+  supplier_name: string;
+  supplier_type: SupplierType;
+  country?: string;
+}): Promise<Supplier> {
+  return requestJson<Supplier>("/api/backend/suppliers", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchContacts(
+  supplierId?: number | null
+): Promise<PaginatedResponse<PointOfContact>> {
+  const params = new URLSearchParams({ page_size: "100" });
+  if (supplierId) params.set("supplier_id", String(supplierId));
+  return requestJson<PaginatedResponse<PointOfContact>>(
+    `/api/backend/contacts?${params.toString()}`
+  );
+}
+
+export function createContact(payload: {
+  supplier: number;
+  name: string;
+  email?: string;
+  phone?: string;
+  designation?: string;
+}): Promise<PointOfContact> {
+  return requestJson<PointOfContact>("/api/backend/contacts", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+// Category Technical Attributes & Certificate Requirements
+export function fetchCategoryAttributes(
+  categoryId: number
+): Promise<CategoryAttribute[]> {
+  return requestJson<CategoryAttribute[]>(
+    `/api/backend/categories/${categoryId}/filter-attributes`
+  );
+}
+
+export function fetchApprovalRequirements(
+  categoryId?: number | null
+): Promise<ApprovalRequirement[]> {
+  const params = new URLSearchParams();
+  if (categoryId) params.set("category_id", String(categoryId));
+  const query = params.toString() ? `?${params.toString()}` : "";
+  return requestJson<ApprovalRequirement[]>(
+    `/api/backend/accreditations/requirements${query}`
+  );
+}
+
+// Products
 export function fetchProducts(options: {
   categoryId?: number | null;
+  classificationId?: number | null;
+  brandId?: number | null;
+  country?: string;
   search?: string;
   page?: number;
   pageSize?: number;
 }): Promise<PaginatedResponse<Product>> {
   const params = new URLSearchParams();
   if (options.categoryId) params.set("category_id", String(options.categoryId));
+  if (options.classificationId)
+    params.set("classification_id", String(options.classificationId));
+  if (options.brandId) params.set("brand_id", String(options.brandId));
+  if (options.country?.trim()) params.set("country", options.country.trim());
   if (options.search?.trim()) params.set("search", options.search.trim());
   params.set("page", String(options.page || 1));
   params.set("page_size", String(options.pageSize || 20));
@@ -114,50 +214,33 @@ export function fetchProducts(options: {
   );
 }
 
-export function fetchCategoryFilterAttributes(
-  categoryId: number
-): Promise<SpecificationAttribute[]> {
-  return requestJson<SpecificationAttribute[]>(
-    `/api/backend/categories/${categoryId}/filter-attributes`
-  );
-}
-
-// Offers
-export function filterOffers(
-  filters: OfferFilterRequest,
-  page = 1,
-  pageSize = 20
-): Promise<FilteredOffersResponse> {
-  const params = new URLSearchParams({
-    page: String(page),
-    page_size: String(pageSize),
+export function createProduct(payload: CreateProductPayload): Promise<Product> {
+  return requestJson<Product>("/api/backend/products", {
+    method: "POST",
+    body: JSON.stringify(payload),
   });
-  return requestJson<FilteredOffersResponse>(
-    `/api/backend/offers/filter?${params.toString()}`,
-    {
-      method: "POST",
-      body: JSON.stringify(filters),
-    }
-  );
 }
 
 // Comparisons
-export function compareOffers(offerIds: number[]): Promise<ComparisonMatrix> {
+export function compareProducts(productIds: number[]): Promise<ComparisonMatrix> {
   return requestJson<ComparisonMatrix>("/api/backend/comparisons/compare", {
     method: "POST",
-    body: JSON.stringify({ offer_ids: offerIds }),
+    body: JSON.stringify({ product_ids: productIds }),
   });
 }
 
 export function saveComparison(payload: {
-  comparison_name: string;
-  product_id?: number | null;
-  offer_ids: number[];
+  title: string;
+  product_ids: number[];
 }): Promise<SaveComparisonResponse> {
   return requestJson<SaveComparisonResponse>("/api/backend/comparisons/save", {
     method: "POST",
     body: JSON.stringify(payload),
   });
+}
+
+export function fetchSavedComparisons(): Promise<SavedComparisonRecord[]> {
+  return requestJson<SavedComparisonRecord[]>("/api/backend/comparisons");
 }
 
 // Exports
@@ -192,4 +275,3 @@ export async function downloadComparisonReport(
   link.remove();
   window.URL.revokeObjectURL(downloadUrl);
 }
-

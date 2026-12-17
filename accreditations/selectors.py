@@ -1,11 +1,49 @@
-from django.db.models import Q
-from accreditations.models import SupplierCertification
+from accreditations.models import (
+    ApprovalAuthority,
+    ApprovalRequirement,
+    Country,
+    ProductCertificate,
+)
 
 
 # =======================================================================
-# Fetch Certifications for Supplier Offer
+# Fetch Countries
 # =======================================================================
-def get_certifications_for_supplier_offer(supplier_id, supplier_product_id):
-    return SupplierCertification.objects.select_related("accreditation_type").filter(
-        Q(supplier_id=supplier_id) | Q(supplier_product_id=supplier_product_id)
-    )
+def get_countries():
+    return Country.objects.all()
+
+
+# =======================================================================
+# Fetch Active Approval Authorities
+# =======================================================================
+def get_approval_authorities(country_id=None):
+    qs = ApprovalAuthority.objects.select_related("country").filter(is_active=True)
+    if country_id:
+        qs = qs.filter(country_id=country_id)
+    return qs
+
+
+# =======================================================================
+# Fetch Active Approval Requirements
+# =======================================================================
+def get_approval_requirements(category_id=None, country_id=None):
+    qs = ApprovalRequirement.objects.select_related(
+        "category", "country", "authority"
+    ).filter(is_active=True)
+    if category_id:
+        qs = qs.filter(category_id=category_id)
+    if country_id:
+        qs = qs.filter(country_id=country_id)
+    return qs
+
+
+# =======================================================================
+# Fetch Certificates for Product
+# =======================================================================
+def get_certificates_for_product(product_id=None):
+    qs = ProductCertificate.objects.select_related(
+        "product", "approval_requirement", "approval_requirement__authority"
+    ).all()
+    if product_id:
+        qs = qs.filter(product_id=product_id)
+    return qs

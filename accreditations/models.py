@@ -1,65 +1,109 @@
 from django.db import models
 from products.models import Product, ProductCategory
-from suppliers.models import Supplier, SupplierProduct
 
 
 # =======================================================================
-# Accreditation Type Model
+# Country Model
 # =======================================================================
-class AccreditationType(models.Model):
-    name        = models.CharField(max_length=120, unique=True)
+class Country(models.Model):
+    name = models.CharField(max_length=120, unique=True)
+    code = models.CharField(max_length=10, unique=True)
+
+    class Meta:
+        ordering = ["name"]
+
+    def __str__(self):
+        return f"{self.name} ({self.code})"
+
+
+# =======================================================================
+# Approval Authority Model
+# =======================================================================
+class ApprovalAuthority(models.Model):
+    country     = models.ForeignKey(
+        Country,
+        on_delete=models.CASCADE,
+        related_name="approval_authorities",
+    )
+    name        = models.CharField(max_length=200)
+    code        = models.CharField(max_length=50)
     description = models.TextField(blank=True)
+    is_active   = models.BooleanField(default=True)
 
-    def __str__(self):
-        return self.name
-
-
-# =======================================================================
-# Product / Category Accreditation Requirement Model
-# =======================================================================
-class ProductAccreditationRequirement(models.Model):
-    product            = models.ForeignKey(Product,on_delete=models.CASCADE,null=True,blank=True,related_name="accreditation_requirements")
-    category           = models.ForeignKey(ProductCategory,on_delete=models.CASCADE,null=True,blank=True,related_name="accreditation_requirements")
-    accreditation_type = models.ForeignKey(AccreditationType, on_delete=models.CASCADE, related_name="requirements")
-    is_mandatory       = models.BooleanField(default=False)
-
-    def __str__(self):
-        scope = (
-            self.product.product_code
-            if self.product
-            else (self.category.name if self.category else "General")
-        )
-        req_type = "Mandatory" if self.is_mandatory else "Optional"
-        return f"{self.accreditation_type.name} [{scope}] - {req_type}"
-
-# =======================================================================
-# Supplier Certification / Safety Document Model
-# =======================================================================
-class SupplierCertification(models.Model):
-    class Status(models.TextChoices):
-        PENDING = "pending", "Pending"
-        VERIFIED = "verified", "Verified"
-        REJECTED = "rejected", "Rejected"
-        EXPIRED = "expired", "Expired"
-
-    supplier           = models.ForeignKey(Supplier,on_delete=models.CASCADE,null=True,blank=True,related_name="certifications")
-    supplier_product   = models.ForeignKey(SupplierProduct, on_delete=models.CASCADE, null=True, blank=True, related_name="certifications")
-    accreditation_type = models.ForeignKey(AccreditationType, on_delete=models.CASCADE, related_name="certifications")
-    certificate_number = models.CharField(max_length=150, blank=True)
-    issue_date         = models.DateField(null=True, blank=True)
-    expiry_date        = models.DateField(null=True, blank=True)
-    document           = models.FileField(upload_to="certifications/", null=True, blank=True)
-    status             = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING)
-
-    def __str__(self):
-        owner = (
-            self.supplier.supplier_name
-            if self.supplier
-            else (
-                str(self.supplier_product)
-                if self.supplier_product
-                else "Unassigned"
+    class Meta:
+        ordering = ["name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["country", "code"],
+                name="unique_authority_code_per_country",
             )
-        )
-        cert_no = f" #{self.certificate_number}" if self.certificate_number else ""
-        return f"{self.accreditation_type.name}{cert_no} ({owner}) - {self.get_status_display()}"
+        ]
+
+    def __str__(self):
+        return f"{self.code} - {self.name} ({self.country.code})"
+
+
+# =======================================================================
+# Category & Country Approval Requirement Model
+# =======================================================================
+class ApprovalRequirement(models.Model):
+    category      = models.ForeignKey(
+        ProductCategory,
+        on_delete=models.CASCADE,
+        related_name="approval_requirements",
+    )
+    country       = models.ForeignKey(
+        Country,
+        on_delete=models.CASCADE,
+        related_name="approval_requirements",
+    )
+    authority     = models.ForeignKey(
+        ApprovalAuthority,
+        on_delete=models.PROTECT,
+        related_name="approval_requirements",
+    )
+    name          = models.CharField(max_length=200)
+    approval_code = models.CharField(max_length=50)
+    description   = models.TextField(blank=True)
+    is_mandatory  = models.BooleanField(default=False)
+    is_active     = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["name"]
+
+    def __str__(self):
+        return f"{self.name} [{self.category.code} / {self.country.code}]"
+
+
+# =======================================================================
+# Product Certificate & Approval Document Model
+# =======================================================================
+class ProductCertificate(models.Model):
+    product             = models.ForeignKey(
+        Product,
+        on_delete=models.CASCADE,
+        related_name="certificates",
+    )
+    approval_requirement = models.ForeignKey(
+        ApprovalRequirement,
+        on_delete=models.PROTECT,
+        related_name="certificates",
+        null=True,
+        blank=True,
+    )
+    certificate_name    = models.CharField(max_length=200)
+    certificate_number  = models.CharField(max_length=150)
+    issued_by           = models.CharField(max_length=200, blank=True)
+    issue_date          = models.DateField(null=True, blank=True)
+    expiry_date         = models.DateField(null=True, blank=True)
+    document            = models.FileField(
+        upload_to="certificates/",
+        null=True,
+        blank=True,
+    )
+
+    class Meta:
+        ordering = ["-id"]
+
+    def __str__(self):
+        return f"{self.certificate_name} ({self.certificate_number}) - {self.product.sku}"

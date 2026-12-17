@@ -1,11 +1,12 @@
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.utils import timezone
 
-from accreditations.services import summarize_offer_accreditation
+from accreditations.models import ApprovalRequirement
+from accreditations.services import summarize_product_certificates
 from common.utils import display_or_default
 from comparisons.models import ComparisonItem, ProductComparison
-from supplier_offers.models import SupplierOffer
-from supplier_offers.services import is_offer_usable
+from products.models import Product
 
 
 # =======================================================================
@@ -18,179 +19,275 @@ def _format_comparison_cell(value, *, is_not_applicable=False):
 
 
 # =======================================================================
-# Unit Price Formatting Helper
+# Format Point of Contact Helper
 # =======================================================================
-def _format_unit_price(offer: SupplierOffer):
-    uom = offer.unit_of_measure or "unit"
-    return f"{offer.currency} {offer.unit_price} ({uom})"
+def _format_point_of_contact(product: Product):
+    poc = product.point_of_contact
+    if not poc:
+        return "Not Provided"
+    parts = [poc.name]
+    if poc.email:
+        parts.append(poc.email)
+    if poc.phone:
+        parts.append(poc.phone)
+    return " | ".join(parts)
 
 
 # =======================================================================
-# Validate Offers for Comparison
+# Validate Products for Comparison
 # =======================================================================
-def validate_offers_for_comparison(offer_ids):
-    unique_ids = list(dict.fromkeys(offer_ids or []))
+def validate_products_for_comparison(product_ids):
+    unique_ids = list(dict.fromkeys(product_ids or []))
     if len(unique_ids) < 2:
-        raise ValidationError("Select at least two offers for comparison.")
+        raise ValidationError("Select at least two products for comparison.")
 
-    offers = list(
-        SupplierOffer.objects.select_related(
-            "supplier_product",
-            "supplier_product__supplier",
-            "supplier_product__product",
-            "supplier_product__product__category",
+    products = list(
+        Product.objects.select_related(
+            "category",
+            "classification",
+            "brand",
+            "manufacturer",
+            "distributor",
+            "point_of_contact",
         )
         .prefetch_related(
-            "supplier_product__product__specifications__attribute",
-            "supplier_product__product__category__specification_attributes",
+            "attribute_values__attribute",
+            "category__category_attributes",
+            "certificates__approval_requirement",
         )
         .filter(id__in=unique_ids)
     )
 
-    if len(offers) != len(unique_ids):
-        raise ValidationError("One or more selected offers do not exist.")
+    if len(products) != len(unique_ids):
+        raise ValidationError("One or more selected products do not exist.")
 
-    offer_map = {offer.id: offer for offer in offers}
-    ordered_offers = [offer_map[oid] for oid in unique_ids]
+    product_map = {p.id: p for p in products}
+    ordered_products = [product_map[pid] for pid in unique_ids]
 
-    for offer in ordered_offers:
-        if not is_offer_usable(offer):
-            raise ValidationError(f"Offer {offer.id} is not active or has expired.")
+    for product in ordered_products:
+        if product.status != Product.Status.ACTIVE:
+            raise ValidationError(f"Product {product.sku} is not active.")
 
-    categories = {o.supplier_product.product.category_id for o in ordered_offers}
+    categories = {p.category_id for p in ordered_products}
     if len(categories) > 1:
-        raise ValidationError("Selected offers must belong to the same product category.")
+        raise ValidationError("Selected products must belong to the same category.")
 
-    return ordered_offers
+    return ordered_products
 
 
 # =======================================================================
-# Build Side-by-Side Comparison Matrix
+# Build Side-by-Side Comparison Matrix & Validation Summary
 # =======================================================================
-def build_comparison_matrix(offers):
+def build_comparison_matrix(products):
+    today = timezone.now().date()
+    category_id = products[0].category_id
+    mandatory_reqs = list(
+        ApprovalRequirement.objects.filter(
+            category_id=category_id,
+            is_mandatory=True,
+            is_active=True,
+        )
+    )
+
     columns = []
     spec_names = []
-    offer_spec_maps = {}
-    offer_category_attr_sets = {}
+    product_spec_maps = {}
+    product_category_attr_sets = {}
+    validation_issues = []
 
-    for offer in offers:
-        sp = offer.supplier_product
-        supplier = sp.supplier
-        product = sp.product
-
+    for product in products:
         category_attr_names = {
-            attr.attribute_name
-            for attr in product.category.specification_attributes.all()
+            attr.name for attr in product.category.category_attributes.all()
         }
-        offer_category_attr_sets[offer.id] = category_attr_names
+        product_category_attr_sets[product.id] = category_attr_names
 
         spec_map = {}
-        for ps in product.specifications.all():
-            attr_name = ps.attribute.attribute_name
-            unit_suffix = f" {ps.attribute.unit}" if ps.attribute.unit else ""
-            spec_map[attr_name] = f"{ps.attribute_value}{unit_suffix}"
+        for pav in product.attribute_values.all():
+            attr_name = pav.attribute.name
+            raw_val = (
+                pav.value_text
+                if pav.value_text
+                else (", ".join(map(str, pav.value_json)) if isinstance(pav.value_json, list) else str(pav.value_json or ""))
+            )
+            unit_suffix = f" {pav.attribute.unit}" if (raw_val and pav.attribute.unit) else ""
+            spec_map[attr_name] = f"{raw_val}{unit_suffix}" if raw_val else ""
             if attr_name not in spec_names:
                 spec_names.append(attr_name)
 
-        offer_spec_maps[offer.id] = spec_map
+        # Validate mandatory certificates & required specs
+        product_certs = list(product.certificates.all())
+        valid_req_ids = {
+            c.approval_requirement_id
+            for c in product_certs
+            if c.approval_requirement_id
+            and (c.expiry_date is None or c.expiry_date >= today)
+        }
+        missing_mandatory = [
+            req.approval_code for req in mandatory_reqs if req.id not in valid_req_ids
+        ]
+        expired_certs = [
+            c.certificate_name
+            for c in product_certs
+            if c.expiry_date and c.expiry_date < today
+        ]
+
+        if missing_mandatory:
+            compliance_status = f"Missing: {', '.join(missing_mandatory)}"
+            validation_issues.append(
+                f"{product.sku}: missing mandatory certificate(s) {', '.join(missing_mandatory)}"
+            )
+        elif expired_certs:
+            compliance_status = f"Expired: {', '.join(expired_certs)}"
+            validation_issues.append(
+                f"{product.sku}: expired certificate(s) {', '.join(expired_certs)}"
+            )
+        else:
+            compliance_status = "Compliant"
+
+        price_display = (
+            f"{product.currency} {product.unit_price}"
+            if product.unit_price is not None
+            else "Not Provided"
+        )
+        delivery_display = (
+            f"{product.delivery_days} days"
+            if product.delivery_days is not None
+            else "Not Provided"
+        )
+
+        product_spec_maps[product.id] = spec_map
         columns.append(
             {
-                "offer_id": offer.id,
-                "supplier_name": _format_comparison_cell(supplier.supplier_name),
-                "oem_brand": _format_comparison_cell(sp.manufacturer or product.brand),
-                "model_number": _format_comparison_cell(
-                    sp.model_number or sp.supplier_product_code
+                "product_id": product.id,
+                "sku": product.sku,
+                "product_name": product.name,
+                "category": product.category.name,
+                "classification": _format_comparison_cell(
+                    product.classification.name if product.classification else None
                 ),
-                "accreditation": summarize_offer_accreditation(offer),
-                "unit_price": _format_unit_price(offer),
-                "delivery": (
-                    f"{offer.delivery_days} days"
-                    if offer.delivery_days is not None
-                    else "Not Provided"
+                "brand": _format_comparison_cell(
+                    product.brand.name if product.brand else None
                 ),
-                "warranty": _format_comparison_cell(offer.warranty_period),
-                "availability": _format_comparison_cell(
-                    offer.get_stock_availability_display()
+                "manufacturer": _format_comparison_cell(
+                    product.manufacturer.supplier_name if product.manufacturer else None
                 ),
+                "distributor": _format_comparison_cell(
+                    product.distributor.supplier_name if product.distributor else None
+                ),
+                "country": _format_comparison_cell(product.country_of_origin),
+                "point_of_contact": _format_point_of_contact(product),
+                "certificates": summarize_product_certificates(product),
+                "compliance_status": compliance_status,
+                "unit_price": price_display,
+                "delivery": delivery_display,
+                "warranty": _format_comparison_cell(product.warranty_period),
             }
         )
 
     rows = [
         {
-            "criterion": "OEM / Brand",
-            "values": {col["offer_id"]: col["oem_brand"] for col in columns},
+            "criterion": "Product Code / SKU",
+            "values": {col["product_id"]: col["sku"] for col in columns},
         },
         {
-            "criterion": "Model / Part number",
-            "values": {col["offer_id"]: col["model_number"] for col in columns},
+            "criterion": "Classification",
+            "values": {col["product_id"]: col["classification"] for col in columns},
+        },
+        {
+            "criterion": "Brand",
+            "values": {col["product_id"]: col["brand"] for col in columns},
+        },
+        {
+            "criterion": "Manufacturer",
+            "values": {col["product_id"]: col["manufacturer"] for col in columns},
+        },
+        {
+            "criterion": "Distributor",
+            "values": {col["product_id"]: col["distributor"] for col in columns},
+        },
+        {
+            "criterion": "Country",
+            "values": {col["product_id"]: col["country"] for col in columns},
+        },
+        {
+            "criterion": "Point of Contact",
+            "values": {col["product_id"]: col["point_of_contact"] for col in columns},
         },
     ]
 
     for spec_name in spec_names:
         row_values = {}
         for col in columns:
-            oid = col["offer_id"]
-            if spec_name in offer_spec_maps[oid]:
-                row_values[oid] = offer_spec_maps[oid][spec_name]
-            elif spec_name not in offer_category_attr_sets[oid]:
-                row_values[oid] = _format_comparison_cell(None, is_not_applicable=True)
+            pid = col["product_id"]
+            if spec_name in product_spec_maps[pid] and product_spec_maps[pid][spec_name]:
+                row_values[pid] = product_spec_maps[pid][spec_name]
+            elif spec_name not in product_category_attr_sets[pid]:
+                row_values[pid] = _format_comparison_cell(None, is_not_applicable=True)
             else:
-                row_values[oid] = _format_comparison_cell(None)
+                row_values[pid] = _format_comparison_cell(None)
         rows.append({"criterion": spec_name, "values": row_values})
 
     rows.extend(
         [
             {
-                "criterion": "Accreditation",
-                "values": {col["offer_id"]: col["accreditation"] for col in columns},
+                "criterion": "Certificates",
+                "values": {col["product_id"]: col["certificates"] for col in columns},
             },
             {
-                "criterion": "Unit price",
-                "values": {col["offer_id"]: col["unit_price"] for col in columns},
+                "criterion": "Validation Status",
+                "values": {
+                    col["product_id"]: col["compliance_status"] for col in columns
+                },
+            },
+            {
+                "criterion": "Unit Price",
+                "values": {col["product_id"]: col["unit_price"] for col in columns},
             },
             {
                 "criterion": "Delivery",
-                "values": {col["offer_id"]: col["delivery"] for col in columns},
+                "values": {col["product_id"]: col["delivery"] for col in columns},
             },
             {
                 "criterion": "Warranty",
-                "values": {col["offer_id"]: col["warranty"] for col in columns},
-            },
-            {
-                "criterion": "Availability",
-                "values": {col["offer_id"]: col["availability"] for col in columns},
+                "values": {col["product_id"]: col["warranty"] for col in columns},
             },
         ]
     )
 
-    return {"offers": columns, "rows": rows}
+    validation = {
+        "is_valid": len(validation_issues) == 0,
+        "same_category": True,
+        "category_name": products[0].category.name,
+        "compared_count": len(products),
+        "issues": validation_issues,
+    }
+
+    return {"products": columns, "rows": rows, "validation": validation}
 
 
 # =======================================================================
 # Save Comparison Snapshot (Atomic)
 # =======================================================================
 @transaction.atomic
-def save_comparison_snapshot(*, user, comparison_name, offer_ids, product_id=None):
-    offers = validate_offers_for_comparison(offer_ids)
-    matrix = build_comparison_matrix(offers)
+def save_comparison_snapshot(*, user, title, product_ids):
+    products = validate_products_for_comparison(product_ids)
+    matrix = build_comparison_matrix(products)
 
     comparison = ProductComparison.objects.create(
-        comparison_name=comparison_name,
-        product_id=product_id or offers[0].supplier_product.product_id,
+        title=title,
         created_by=user,
-        status=ProductComparison.Status.SAVED,
     )
 
     items = [
         ComparisonItem(
             comparison=comparison,
-            supplier_offer=offer,
+            product=product,
             position=index,
-            offer_snapshot={
-                col["criterion"]: col["values"][offer.id] for col in matrix["rows"]
+            snapshot={
+                row["criterion"]: row["values"][product.id] for row in matrix["rows"]
             },
         )
-        for index, offer in enumerate(offers, start=1)
+        for index, product in enumerate(products, start=1)
     ]
     ComparisonItem.objects.bulk_create(items)
     return comparison, matrix

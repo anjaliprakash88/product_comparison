@@ -1,10 +1,7 @@
 from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
-from accreditations.models import (
-    ProductAccreditationRequirement,
-    SupplierCertification,
-)
+from accreditations.models import ApprovalRequirement, ProductCertificate
 from common.utils import parse_decimal, validate_min_max
 from supplier_offers.models import SupplierOffer
 from suppliers.models import Supplier
@@ -21,8 +18,16 @@ def get_filtered_offers(filters: dict):
             "supplier_product__supplier",
             "supplier_product__product",
             "supplier_product__product__category",
+            "supplier_product__product__classification",
+            "supplier_product__product__brand",
+            "supplier_product__product__manufacturer",
+            "supplier_product__product__distributor",
+            "supplier_product__product__point_of_contact",
         )
-        .prefetch_related("supplier_product__product__specifications__attribute")
+        .prefetch_related(
+            "supplier_product__product__attribute_values__attribute",
+            "supplier_product__product__certificates",
+        )
         .filter(
             offer_status=SupplierOffer.OfferStatus.ACTIVE,
             supplier_product__supplier__status=Supplier.Status.ACTIVE,
@@ -33,14 +38,22 @@ def get_filtered_offers(filters: dict):
     if category_id := filters.get("category_id"):
         qs = qs.filter(supplier_product__product__category_id=category_id)
 
+    if classification_id := filters.get("classification_id"):
+        qs = qs.filter(supplier_product__product__classification_id=classification_id)
+
+    if brand_id := filters.get("brand_id"):
+        qs = qs.filter(supplier_product__product__brand_id=brand_id)
+
     if product_id := filters.get("product_id"):
         qs = qs.filter(supplier_product__product_id=product_id)
 
     if search := (filters.get("search") or "").strip():
         qs = qs.filter(
-            Q(supplier_product__product__product_name__icontains=search)
-            | Q(supplier_product__product__product_code__icontains=search)
+            Q(supplier_product__product__name__icontains=search)
+            | Q(supplier_product__product__sku__icontains=search)
             | Q(supplier_product__product__description__icontains=search)
+            | Q(supplier_product__product__brand__name__icontains=search)
+            | Q(supplier_product__supplier__supplier_name__icontains=search)
             | Q(supplier_product__model_number__icontains=search)
         )
 
@@ -72,7 +85,10 @@ def get_filtered_offers(filters: dict):
         qs = qs.filter(supplier_product__supplier_id__in=supplier_ids)
 
     if country := filters.get("country"):
-        qs = qs.filter(supplier_product__supplier__country__iexact=country)
+        qs = qs.filter(
+            Q(supplier_product__supplier__country__iexact=country)
+            | Q(supplier_product__product__country_of_origin__iexact=country)
+        )
 
     spec_filters = filters.get("specifications") or {}
     for raw_attr_id, values in spec_filters.items():
@@ -87,42 +103,28 @@ def get_filtered_offers(filters: dict):
         cleaned = [str(v) for v in value_list if v not in (None, "")]
         if cleaned:
             qs = qs.filter(
-                supplier_product__product__specifications__attribute_id=attr_id,
-                supplier_product__product__specifications__attribute_value__in=cleaned,
+                supplier_product__product__attribute_values__attribute_id=attr_id,
+                supplier_product__product__attribute_values__value_text__in=cleaned,
             )
 
-    acc_type_id = filters.get("accreditation_type_id")
     cert_status = filters.get("certification_status")
     mandatory_only = bool(filters.get("mandatory_only"))
 
-    if acc_type_id or cert_status:
-        cert_q = Q(supplier_id=OuterRef("supplier_product__supplier_id")) | Q(
-            supplier_product_id=OuterRef("supplier_product_id")
-        )
-        if acc_type_id:
-            cert_q &= Q(accreditation_type_id=acc_type_id)
-
+    if cert_status:
+        cert_q = Q(product_id=OuterRef("supplier_product__product_id"))
         if cert_status == "expired":
-            cert_q &= Q(status=SupplierCertification.Status.EXPIRED) | Q(
-                expiry_date__lt=today
-            )
+            cert_q &= Q(expiry_date__lt=today)
         elif cert_status == "valid":
-            cert_q &= Q(status=SupplierCertification.Status.VERIFIED) & (
-                Q(expiry_date__isnull=True) | Q(expiry_date__gte=today)
-            )
-        elif cert_status == "pending":
-            cert_q &= Q(status=SupplierCertification.Status.PENDING)
-
-        qs = qs.filter(Exists(SupplierCertification.objects.filter(cert_q)))
+            cert_q &= Q(expiry_date__isnull=True) | Q(expiry_date__gte=today)
+        qs = qs.filter(Exists(ProductCertificate.objects.filter(cert_q)))
 
     if mandatory_only:
-        req_q = (
-            Q(product_id=OuterRef("supplier_product__product_id"))
-            | Q(category_id=OuterRef("supplier_product__product__category_id"))
-        ) & Q(is_mandatory=True)
-        if acc_type_id:
-            req_q &= Q(accreditation_type_id=acc_type_id)
-        qs = qs.filter(Exists(ProductAccreditationRequirement.objects.filter(req_q)))
+        req_q = Q(
+            category_id=OuterRef("supplier_product__product__category_id"),
+            is_mandatory=True,
+            is_active=True,
+        )
+        qs = qs.filter(Exists(ApprovalRequirement.objects.filter(req_q)))
 
     sort_by = filters.get("sort_by", "unit_price")
     allowed_sorts = {

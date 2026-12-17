@@ -1,27 +1,19 @@
 from django.utils import timezone
-from accreditations.selectors import get_certifications_for_supplier_offer
 
 
 # =======================================================================
-# Summarize Offer Accreditation Status
+# Summarize Product Certificates & Validity Status
 # =======================================================================
-def summarize_offer_accreditation(offer):
+def summarize_product_certificates(product):
     today = timezone.now().date()
-    certs = list(
-        get_certifications_for_supplier_offer(
-            supplier_id=offer.supplier_product.supplier_id,
-            supplier_product_id=offer.supplier_product_id,
-        )
-    )
+    certs = list(product.certificates.all())
     if not certs:
         return "Not Provided"
 
     entries = []
     for cert in certs:
         if cert.expiry_date and cert.expiry_date < today:
-            entries.append(f"{cert.accreditation_type.name}: Expired")
+            entries.append(f"{cert.certificate_name}: Expired")
         else:
-            entries.append(
-                f"{cert.accreditation_type.name}: {cert.get_status_display()}"
-            )
+            entries.append(f"{cert.certificate_name} ({cert.certificate_number})")
     return ", ".join(entries)

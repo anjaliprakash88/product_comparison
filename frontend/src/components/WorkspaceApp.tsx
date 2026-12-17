@@ -3,89 +3,70 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   BookmarkCheck,
-  Layers,
+  LayoutGrid,
   LogOut,
-  Package,
+  PlusCircle,
   Scale,
   User,
   X,
 } from "lucide-react";
 import {
   ApiError,
-  compareOffers,
+  compareProducts,
+  fetchBrands,
   fetchCategories,
+  fetchClassifications,
+  fetchContacts,
   fetchSession,
+  fetchSuppliers,
   logout,
 } from "@/lib/api";
 import type {
+  Brand,
   ComparisonMatrix,
+  PointOfContact,
+  Product,
   ProductCategory,
-  SavedComparisonRecord,
-  SupplierOfferItem,
+  ProductClassification,
+  SaveComparisonResponse,
+  Supplier,
 } from "@/types/api";
 import { ComparisonPanel } from "./ComparisonPanel";
+import { CreateProductPanel } from "./CreateProductPanel";
 import { LoginView } from "./LoginView";
-import { OffersPanel } from "./OffersPanel";
-import { ProductsPanel } from "./ProductsPanel";
 import { SavedComparisonsPanel } from "./SavedComparisonsPanel";
+import { SelectProductWorkbench } from "./SelectProductWorkbench";
 
-type TabId = "offers" | "products" | "compare" | "saved";
-
-const SAVED_STORAGE_KEY = "comparepro_saved_comparisons_v1";
+type TabId = "select" | "create" | "compare" | "saved";
 
 export function WorkspaceApp() {
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [username, setUsername] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<TabId>("offers");
+  const [activeTab, setActiveTab] = useState<TabId>("select");
 
-  // Shared reference data
+  // Master data
   const [categories, setCategories] = useState<ProductCategory[]>([]);
+  const [classifications, setClassifications] = useState<
+    ProductClassification[]
+  >([]);
+  const [brands, setBrands] = useState<Brand[]>([]);
+  const [manufacturers, setManufacturers] = useState<Supplier[]>([]);
+  const [distributors, setDistributors] = useState<Supplier[]>([]);
+  const [contacts, setContacts] = useState<PointOfContact[]>([]);
+  const [masterRefreshKey, setMasterRefreshKey] = useState(0);
+  const [productsRefreshKey, setProductsRefreshKey] = useState(0);
+  const [savedRefreshKey, setSavedRefreshKey] = useState(0);
 
-  // Deep-link from Products -> Offers
-  const [offerFocusCategory, setOfferFocusCategory] = useState<number | null>(
-    null
-  );
-  const [offerFocusProduct, setOfferFocusProduct] = useState<number | null>(
-    null
-  );
-
-  // Selected offers for comparison
-  const [selectedOffers, setSelectedOffers] = useState<SupplierOfferItem[]>([]);
+  // Selected products for comparison
+  const [selectedProducts, setSelectedProducts] = useState<Product[]>([]);
 
   // Active comparison matrix state
   const [matrix, setMatrix] = useState<ComparisonMatrix | null>(null);
-  const [matrixOfferIds, setMatrixOfferIds] = useState<number[]>([]);
+  const [matrixProductIds, setMatrixProductIds] = useState<number[]>([]);
   const [matrixLoading, setMatrixLoading] = useState(false);
   const [matrixError, setMatrixError] = useState<string | null>(null);
   const [activeSavedId, setActiveSavedId] = useState<number | null>(null);
 
-  // Local history of saved comparisons
-  const [savedRecords, setSavedRecords] = useState<SavedComparisonRecord[]>(
-    () => {
-      if (typeof window === "undefined") return [];
-      try {
-        const raw = window.localStorage.getItem(SAVED_STORAGE_KEY);
-        if (raw) {
-          const parsed = JSON.parse(raw) as SavedComparisonRecord[];
-          if (Array.isArray(parsed)) return parsed;
-        }
-      } catch {
-        // ignore storage errors
-      }
-      return [];
-    }
-  );
-
-  const persistSavedRecords = useCallback((next: SavedComparisonRecord[]) => {
-    setSavedRecords(next);
-    try {
-      window.localStorage.setItem(SAVED_STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // ignore
-    }
-  }, []);
-
-  // Check session on mount
   useEffect(() => {
     let cancelled = false;
     async function init() {
@@ -95,7 +76,7 @@ export function WorkspaceApp() {
           setUsername(session.username);
         }
       } catch {
-        // not logged in
+        // not signed in
       } finally {
         if (!cancelled) setCheckingAuth(false);
       }
@@ -110,55 +91,68 @@ export function WorkspaceApp() {
     setUsername(null);
   }, []);
 
-  // Load categories when signed in
   useEffect(() => {
     if (!username) return;
     let cancelled = false;
-    async function loadCategories() {
+    async function loadMasterData() {
       try {
-        const res = await fetchCategories(1, 100);
-        if (!cancelled) setCategories(res.results);
+        const [cats, clss, brs, mfgs, dists, pocs] = await Promise.all([
+          fetchCategories(100),
+          fetchClassifications(100),
+          fetchBrands(100),
+          fetchSuppliers("oem"),
+          fetchSuppliers("distributor"),
+          fetchContacts(),
+        ]);
+        if (!cancelled) {
+          setCategories(cats.results);
+          setClassifications(clss.results);
+          setBrands(brs.results);
+          setManufacturers(mfgs.results);
+          setDistributors(dists.results);
+          setContacts(pocs.results);
+        }
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) {
           handleAuthExpired();
         }
       }
     }
-    loadCategories();
+    loadMasterData();
     return () => {
       cancelled = true;
     };
-  }, [username, handleAuthExpired]);
+  }, [username, masterRefreshKey, handleAuthExpired]);
 
   async function handleLogout() {
     await logout();
     setUsername(null);
-    setSelectedOffers([]);
+    setSelectedProducts([]);
     setMatrix(null);
     setActiveSavedId(null);
   }
 
-  function handleToggleOffer(offer: SupplierOfferItem) {
-    setSelectedOffers((prev) => {
-      const exists = prev.some((item) => item.id === offer.id);
+  function handleToggleProduct(product: Product) {
+    setSelectedProducts((prev) => {
+      const exists = prev.some((item) => item.id === product.id);
       if (exists) {
-        return prev.filter((item) => item.id !== offer.id);
+        return prev.filter((item) => item.id !== product.id);
       }
-      return [...prev, offer];
+      return [...prev, product];
     });
   }
 
   async function handleRunComparison() {
-    if (selectedOffers.length < 2) return;
-    const ids = selectedOffers.map((o) => o.id);
+    if (selectedProducts.length < 2) return;
+    const ids = selectedProducts.map((p) => p.id);
     setActiveTab("compare");
     setMatrixLoading(true);
     setMatrixError(null);
     setActiveSavedId(null);
-    setMatrixOfferIds(ids);
+    setMatrixProductIds(ids);
 
     try {
-      const res = await compareOffers(ids);
+      const res = await compareProducts(ids);
       setMatrix(res);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
@@ -167,46 +161,22 @@ export function WorkspaceApp() {
       }
       setMatrix(null);
       setMatrixError(
-        err instanceof Error ? err.message : "Failed to compare offers."
+        err instanceof Error ? err.message : "Failed to compare products."
       );
     } finally {
       setMatrixLoading(false);
     }
   }
 
-  function handleExploreOffers(categoryId: number, productId: number) {
-    setOfferFocusCategory(categoryId);
-    setOfferFocusProduct(productId);
-    setActiveTab("offers");
-  }
-
-  function handleSavedComparison(record: SavedComparisonRecord) {
-    setActiveSavedId(record.comparison_id);
-    const updated = [
-      record,
-      ...savedRecords.filter((r) => r.comparison_id !== record.comparison_id),
-    ];
-    persistSavedRecords(updated);
-  }
-
-  function handleOpenSavedRecord(record: SavedComparisonRecord) {
-    setMatrix(record.matrix);
-    setMatrixOfferIds(record.matrix.offers.map((o) => o.offer_id));
-    setActiveSavedId(record.comparison_id);
-    setMatrixError(null);
-    setActiveTab("compare");
-  }
-
-  function handleRemoveSavedRecord(comparisonId: number) {
-    persistSavedRecords(
-      savedRecords.filter((r) => r.comparison_id !== comparisonId)
-    );
+  function handleSavedComparison(res: SaveComparisonResponse) {
+    setActiveSavedId(res.comparison_id);
+    setSavedRefreshKey((k) => k + 1);
   }
 
   if (checkingAuth) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50">
-        <div className="h-8 w-8 rounded-full border-2 border-indigo-600 border-t-transparent animate-spin" />
+        <div className="h-8 w-8 rounded-full border-2 border-amber-500 border-t-transparent animate-spin" />
       </div>
     );
   }
@@ -215,167 +185,169 @@ export function WorkspaceApp() {
     return <LoginView onSuccess={(user) => setUsername(user)} />;
   }
 
-  const tabs: { id: TabId; label: string; icon: React.ReactNode; badge?: number }[] = [
+  const navItems: {
+    id: TabId;
+    label: string;
+    icon: React.ReactNode;
+    dot?: boolean;
+  }[] = [
     {
-      id: "offers",
-      label: "Supplier Offers",
-      icon: <Layers className="h-4 w-4" />,
+      id: "select",
+      label: "Select Product",
+      icon: <LayoutGrid className="h-4 w-4" />,
     },
     {
-      id: "products",
-      label: "Product Catalog",
-      icon: <Package className="h-4 w-4" />,
+      id: "create",
+      label: "Add Product",
+      icon: <PlusCircle className="h-4 w-4" />,
     },
     {
       id: "compare",
       label: "Compare Matrix",
       icon: <Scale className="h-4 w-4" />,
-      badge: selectedOffers.length > 0 ? selectedOffers.length : undefined,
+      dot: selectedProducts.length >= 2,
     },
     {
       id: "saved",
       label: "Saved & Exports",
       icon: <BookmarkCheck className="h-4 w-4" />,
-      badge: savedRecords.length > 0 ? savedRecords.length : undefined,
     },
   ];
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 pb-24">
-      {/* Top Navbar */}
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/90 backdrop-blur-md">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="h-9 w-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-xs">
-              <Scale className="h-4 w-4" />
-            </div>
-            <div className="hidden sm:block">
-              <h1 className="text-sm font-semibold text-slate-900 leading-tight">
-                ComparePro
-              </h1>
-              <p className="text-[11px] text-slate-500">
-                Procurement Comparison Workbench
-              </p>
-            </div>
-          </div>
+    <div className="min-h-screen flex bg-slate-50">
+      {/* Left Slim Dark Navy Icon Rail (matching reference sidebar) */}
+      <aside className="sticky top-0 h-screen w-16 shrink-0 bg-[#111827] text-slate-400 flex flex-col items-center justify-between py-5 z-40">
+        <div className="flex flex-col items-center gap-6">
+          {/* Glowing Amber Brand Ring */}
+          <button
+            type="button"
+            onClick={() => setActiveTab("select")}
+            title="ComparePro"
+            className="h-9 w-9 rounded-full border-2 border-amber-400 flex items-center justify-center text-amber-400 hover:bg-amber-400/10 transition cursor-pointer"
+          >
+            <Scale className="h-4 w-4" />
+          </button>
 
-          {/* Nav Tabs */}
-          <nav className="flex items-center gap-1 overflow-x-auto">
-            {tabs.map((tab) => {
-              const active = activeTab === tab.id;
+          {/* Navigation Icons */}
+          <nav className="flex flex-col items-center gap-3">
+            {navItems.map((item) => {
+              const active = activeTab === item.id;
               return (
                 <button
-                  key={tab.id}
+                  key={item.id}
                   type="button"
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium transition whitespace-nowrap cursor-pointer ${
+                  title={item.label}
+                  onClick={() => setActiveTab(item.id)}
+                  className={`relative h-10 w-10 rounded-xl flex items-center justify-center transition cursor-pointer ${
                     active
-                      ? "bg-indigo-50 text-indigo-700"
-                      : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                      ? "bg-slate-800 text-amber-400 shadow-inner"
+                      : "text-slate-400 hover:bg-slate-800/60 hover:text-slate-200"
                   }`}
                 >
-                  {tab.icon}
-                  <span>{tab.label}</span>
-                  {tab.badge !== undefined && (
-                    <span
-                      className={`ml-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
-                        active
-                          ? "bg-indigo-600 text-white"
-                          : "bg-slate-200 text-slate-700"
-                      }`}
-                    >
-                      {tab.badge}
-                    </span>
+                  {item.icon}
+                  {item.dot && (
+                    <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-amber-400 ring-2 ring-[#111827]" />
                   )}
                 </button>
               );
             })}
           </nav>
-
-          {/* User Controls */}
-          <div className="flex items-center gap-2.5 shrink-0">
-            <div className="hidden md:flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-medium text-slate-700">
-              <User className="h-3.5 w-3.5 text-slate-400" />
-              {username}
-            </div>
-            <button
-              type="button"
-              onClick={handleLogout}
-              title="Sign out"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition cursor-pointer"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Sign out</span>
-            </button>
-          </div>
         </div>
-      </header>
 
-      {/* Main Content */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
-        {activeTab === "offers" && (
-          <OffersPanel
-            key={`${offerFocusCategory ?? "all"}-${offerFocusProduct ?? "all"}`}
-            categories={categories}
-            initialCategoryId={offerFocusCategory}
-            initialProductId={offerFocusProduct}
-            selectedOffers={selectedOffers}
-            onToggleOffer={handleToggleOffer}
-            onAuthExpired={handleAuthExpired}
-          />
-        )}
+        {/* Bottom Profile & Logout */}
+        <div className="flex flex-col items-center gap-3">
+          <div
+            title={`Signed in as ${username}`}
+            className="relative h-9 w-9 rounded-full bg-slate-800 text-slate-200 flex items-center justify-center text-xs font-semibold"
+          >
+            <User className="h-4 w-4" />
+            <span className="absolute top-0 right-0 h-2.5 w-2.5 rounded-full bg-amber-400 ring-2 ring-[#111827]" />
+          </div>
+          <button
+            type="button"
+            onClick={handleLogout}
+            title="Sign out"
+            className="h-9 w-9 rounded-xl flex items-center justify-center text-slate-400 hover:bg-slate-800 hover:text-rose-400 transition cursor-pointer"
+          >
+            <LogOut className="h-4 w-4" />
+          </button>
+        </div>
+      </aside>
 
-        {activeTab === "products" && (
-          <ProductsPanel
-            categories={categories}
-            onExploreOffers={handleExploreOffers}
-            onAuthExpired={handleAuthExpired}
-          />
-        )}
+      {/* Main Content Canvas */}
+      <div className="flex-1 min-w-0 flex flex-col pb-24">
+        <main className="flex-1 max-w-[1440px] w-full mx-auto px-5 sm:px-8 py-6">
+          {activeTab === "select" && (
+            <SelectProductWorkbench
+              categories={categories}
+              classifications={classifications}
+              brands={brands}
+              selectedProducts={selectedProducts}
+              onToggleProduct={handleToggleProduct}
+              onRunComparison={handleRunComparison}
+              onAuthExpired={handleAuthExpired}
+              refreshKey={productsRefreshKey}
+            />
+          )}
 
-        {activeTab === "compare" && (
-          <ComparisonPanel
-            matrix={matrix}
-            offerIds={matrixOfferIds}
-            loading={matrixLoading}
-            error={matrixError}
-            activeSavedId={activeSavedId}
-            onSaved={handleSavedComparison}
-            onGoToOffers={() => setActiveTab("offers")}
-            onAuthExpired={handleAuthExpired}
-          />
-        )}
+          {activeTab === "create" && (
+            <CreateProductPanel
+              categories={categories}
+              classifications={classifications}
+              brands={brands}
+              manufacturers={manufacturers}
+              distributors={distributors}
+              contacts={contacts}
+              onMasterDataCreated={() => setMasterRefreshKey((k) => k + 1)}
+              onProductCreated={() => setProductsRefreshKey((k) => k + 1)}
+              onAuthExpired={handleAuthExpired}
+            />
+          )}
 
-        {activeTab === "saved" && (
-          <SavedComparisonsPanel
-            records={savedRecords}
-            onOpenRecord={handleOpenSavedRecord}
-            onRemoveRecord={handleRemoveSavedRecord}
-            onAuthExpired={handleAuthExpired}
-          />
-        )}
-      </main>
+          {activeTab === "compare" && (
+            <ComparisonPanel
+              matrix={matrix}
+              productIds={matrixProductIds}
+              loading={matrixLoading}
+              error={matrixError}
+              activeSavedId={activeSavedId}
+              onSaved={handleSavedComparison}
+              onGoToProducts={() => setActiveTab("select")}
+              onAuthExpired={handleAuthExpired}
+            />
+          )}
 
-      {/* Floating Comparison Tray */}
-      {selectedOffers.length > 0 && (
-        <div className="fixed bottom-4 inset-x-0 z-40 px-4 pointer-events-none">
-          <div className="max-w-4xl mx-auto pointer-events-auto rounded-2xl border border-slate-800/10 bg-slate-900 text-white shadow-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          {activeTab === "saved" && (
+            <SavedComparisonsPanel
+              refreshKey={savedRefreshKey}
+              onAuthExpired={handleAuthExpired}
+            />
+          )}
+        </main>
+      </div>
+
+      {/* Floating Comparison Bar */}
+      {selectedProducts.length > 0 && activeTab !== "compare" && (
+        <div className="fixed bottom-4 left-20 right-4 z-40 pointer-events-none">
+          <div className="max-w-4xl mx-auto pointer-events-auto rounded-2xl border border-slate-700/40 bg-[#111827] text-white shadow-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center gap-2 overflow-x-auto">
-              <span className="text-xs font-semibold text-indigo-300 shrink-0">
-                Selected ({selectedOffers.length}):
+              <span className="text-xs font-semibold text-amber-400 shrink-0">
+                Selected ({selectedProducts.length}):
               </span>
-              {selectedOffers.map((offer) => (
+              {selectedProducts.map((product) => (
                 <span
-                  key={offer.id}
+                  key={product.id}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-slate-800 px-2.5 py-1 text-xs text-slate-100 shrink-0"
                 >
-                  <span>
-                    {offer.supplier_name} (#{offer.id})
+                  <span className="font-mono text-amber-300">
+                    {product.sku}
                   </span>
+                  <span className="truncate max-w-[140px]">{product.name}</span>
                   <button
                     type="button"
-                    aria-label={`Remove offer ${offer.id}`}
-                    onClick={() => handleToggleOffer(offer)}
+                    aria-label={`Remove ${product.sku}`}
+                    onClick={() => handleToggleProduct(product)}
                     className="text-slate-400 hover:text-white cursor-pointer"
                   >
                     <X className="h-3 w-3" />
@@ -387,21 +359,21 @@ export function WorkspaceApp() {
             <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
-                onClick={() => setSelectedOffers([])}
+                onClick={() => setSelectedProducts([])}
                 className="rounded-lg px-2.5 py-1.5 text-xs text-slate-300 hover:text-white cursor-pointer"
               >
                 Clear
               </button>
               <button
                 type="button"
-                disabled={selectedOffers.length < 2}
+                disabled={selectedProducts.length < 2}
                 onClick={handleRunComparison}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-500 px-4 py-1.5 text-xs font-semibold text-white hover:bg-indigo-400 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-1.5 text-xs font-semibold text-white hover:bg-amber-600 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
               >
                 <Scale className="h-3.5 w-3.5" />
-                {selectedOffers.length < 2
+                {selectedProducts.length < 2
                   ? "Select 1 more"
-                  : `Compare ${selectedOffers.length} Offers`}
+                  : `Compare ${selectedProducts.length} Products`}
               </button>
             </div>
           </div>
@@ -410,4 +382,3 @@ export function WorkspaceApp() {
     </div>
   );
 }
-

@@ -1,10 +1,20 @@
 from rest_framework.exceptions import ValidationError as DRFValidationError
-from rest_framework.generics import ListAPIView
+from rest_framework.generics import ListCreateAPIView
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import IsAuthenticated
 
-from products.selectors import get_active_categories, get_active_products
-from products.serializers import ProductCategorySerializer, ProductSerializer
+from products.selectors import (
+    get_active_brands,
+    get_active_categories,
+    get_active_classifications,
+    get_active_products,
+)
+from products.serializers import (
+    BrandSerializer,
+    ProductCategorySerializer,
+    ProductClassificationSerializer,
+    ProductSerializer,
+)
 
 
 # =======================================================================
@@ -32,9 +42,9 @@ def _parse_optional_positive_int(raw_value, field_name):
 
 
 # =======================================================================
-# Category List API View
+# Category List & Create API View
 # =======================================================================
-class CategoryListView(ListAPIView):
+class CategoryListView(ListCreateAPIView):
     permission_classes = [IsAuthenticated]
     serializer_class = ProductCategorySerializer
     pagination_class = StandardResultsPagination
@@ -44,15 +54,51 @@ class CategoryListView(ListAPIView):
 
 
 # =======================================================================
-# Product List API View
+# Product Classification / Grouping List & Create API View
 # =======================================================================
-class ProductListView(ListAPIView):
+class ClassificationListView(ListCreateAPIView):
+    permission_classes = [IsAuthenticated]
+    serializer_class = ProductClassificationSerializer
+    pagination_class = StandardResultsPagination
+
+    def get_queryset(self):
+        return get_active_classifications()
+
+
+# =======================================================================
+# Brand List & Create API View
+# =======================================================================
+class BrandListView(ListCreateAPIView):
+    permission_classes = [IsAuthenticated]
+    serializer_class = BrandSerializer
+    pagination_class = StandardResultsPagination
+
+    def get_queryset(self):
+        return get_active_brands()
+
+
+# =======================================================================
+# Product List & Create API View
+# =======================================================================
+class ProductListView(ListCreateAPIView):
     permission_classes = [IsAuthenticated]
     serializer_class = ProductSerializer
     pagination_class = StandardResultsPagination
 
     def get_queryset(self):
-        raw_category_id = self.request.query_params.get("category_id")
-        category_id = _parse_optional_positive_int(raw_category_id, "category_id")
-        search = self.request.query_params.get("search")
-        return get_active_products(category_id=category_id, search=search)
+        qp = self.request.query_params
+        return get_active_products(
+            category_id=_parse_optional_positive_int(qp.get("category_id"), "category_id"),
+            classification_id=_parse_optional_positive_int(
+                qp.get("classification_id"), "classification_id"
+            ),
+            brand_id=_parse_optional_positive_int(qp.get("brand_id"), "brand_id"),
+            manufacturer_id=_parse_optional_positive_int(
+                qp.get("manufacturer_id"), "manufacturer_id"
+            ),
+            distributor_id=_parse_optional_positive_int(
+                qp.get("distributor_id"), "distributor_id"
+            ),
+            country=qp.get("country"),
+            search=qp.get("search"),
+        )
