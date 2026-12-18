@@ -103,7 +103,7 @@ export function SavedComparisonsPanel({
           {records.map((rec) => (
             <div
               key={rec.id}
-              className="flex flex-col gap-4 px-6 py-5 sm:flex-row sm:items-center sm:justify-between"
+              className="flex flex-col gap-3.5 px-4 py-4 sm:px-6 sm:py-5 sm:flex-row sm:items-center sm:justify-between"
             >
               <div className="min-w-0">
                 <div className="flex items-baseline gap-3">
@@ -119,7 +119,7 @@ export function SavedComparisonsPanel({
                 </p>
               </div>
 
-              <div className="flex shrink-0 items-center gap-2">
+              <div className="flex w-full sm:w-auto shrink-0 items-center gap-2">
                 {rec.items.length >= 2 && (
                   <button
                     type="button"
@@ -129,7 +129,7 @@ export function SavedComparisonsPanel({
                         rec.id
                       )
                     }
-                    className="btn-outline"
+                    className="btn-outline flex-1 sm:flex-initial"
                   >
                     <Eye className="h-3.5 w-3.5" />
                     View
@@ -139,7 +139,7 @@ export function SavedComparisonsPanel({
                   type="button"
                   disabled={exportingKey !== null}
                   onClick={() => handleDownload(rec.id, "excel")}
-                  className="btn-outline"
+                  className="btn-outline flex-1 sm:flex-initial"
                 >
                   <Download className="h-3.5 w-3.5" />
                   Excel
@@ -148,7 +148,7 @@ export function SavedComparisonsPanel({
                   type="button"
                   disabled={exportingKey !== null}
                   onClick={() => handleDownload(rec.id, "pdf")}
-                  className="btn-primary"
+                  className="btn-primary flex-1 sm:flex-initial"
                 >
                   <Download className="h-3.5 w-3.5" />
                   PDF

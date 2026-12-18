@@ -7,6 +7,8 @@ import {
   CheckCircle2,
   FileSpreadsheet,
   FileText,
+  LayoutList,
+  Table,
 } from "lucide-react";
 import { ApiError, downloadComparisonReport, saveComparison } from "@/lib/api";
 import type { ComparisonMatrix, SaveComparisonResponse } from "@/types/api";
@@ -40,6 +42,8 @@ export function ComparisonPanel({
   );
   const [exporting, setExporting] = useState<"excel" | "pdf" | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
+  // On mobile (<md), allow toggling between vertical criterion cards and horizontal table
+  const [mobileMode, setMobileMode] = useState<"cards" | "table">("cards");
 
   const exportableId = savedResult?.comparison_id ?? activeSavedId;
 
@@ -91,15 +95,15 @@ export function ComparisonPanel({
   const header = (
     <div>
       <p className="eyebrow">Product Comparison</p>
-      <h1 className="page-title mt-2">Comparison</h1>
+      <h1 className="page-title mt-1.5 sm:mt-2">Comparison</h1>
     </div>
   );
 
   if (loading) {
     return (
-      <div className="space-y-8">
+      <div className="space-y-6 sm:space-y-8">
         {header}
-        <div className="card p-16 text-center">
+        <div className="card p-12 sm:p-16 text-center">
           <div className="mx-auto mb-4 h-7 w-7 animate-spin rounded-full border border-gold border-t-transparent" />
           <p className="text-sm text-muted">
             Comparing products and validating compliance…
@@ -111,9 +115,9 @@ export function ComparisonPanel({
 
   if (error) {
     return (
-      <div className="space-y-8">
+      <div className="space-y-6 sm:space-y-8">
         {header}
-        <div className="card border-burgundy/30 p-8">
+        <div className="card border-burgundy/30 p-5 sm:p-8">
           <div className="flex items-start gap-3 text-burgundy">
             <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
             <div>
@@ -126,7 +130,7 @@ export function ComparisonPanel({
           <button
             type="button"
             onClick={onGoToProducts}
-            className="btn-outline mt-6"
+            className="btn-outline mt-6 w-full sm:w-auto"
           >
             Back to products
           </button>
@@ -137,9 +141,9 @@ export function ComparisonPanel({
 
   if (!matrix || matrix.products.length === 0) {
     return (
-      <div className="space-y-8">
+      <div className="space-y-6 sm:space-y-8">
         {header}
-        <div className="card px-8 py-20 text-center">
+        <div className="card px-5 py-14 sm:px-8 sm:py-20 text-center">
           <span className="gold-rule mx-auto block" />
           <h3 className="section-title mt-6">No comparison yet</h3>
           <p className="mx-auto mt-2 max-w-md text-sm text-ink-soft">
@@ -149,7 +153,7 @@ export function ComparisonPanel({
           <button
             type="button"
             onClick={onGoToProducts}
-            className="btn-primary mt-8"
+            className="btn-primary mt-8 w-full sm:w-auto"
           >
             Browse products
           </button>
@@ -160,42 +164,55 @@ export function ComparisonPanel({
 
   const { validation } = matrix;
 
+  function cellTone(criterion: string, value: string) {
+    const isMuted = value === "Not Provided" || value === "Not Applicable";
+    const isStatus = criterion === "Validation Status";
+    if (isStatus) {
+      return value === "Compliant"
+        ? "text-forest font-medium"
+        : "text-burgundy font-medium";
+    }
+    return isMuted ? "text-muted italic" : "text-ink-soft";
+  }
+
   return (
-    <div className="space-y-8">
+    <div className="space-y-6 sm:space-y-8">
       {/* Header + Actions */}
-      <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
+      <div className="flex flex-col gap-4 sm:gap-6 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <p className="eyebrow">
             {validation?.category_name ?? "Product"} · {matrix.products.length}{" "}
             products · {matrix.rows.length} criteria
           </p>
-          <h1 className="page-title mt-2">Comparison</h1>
+          <h1 className="page-title mt-1.5 sm:mt-2">Comparison</h1>
         </div>
 
         {exportableId ? (
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
             <span className="inline-flex items-center gap-1.5 text-xs text-forest">
               <CheckCircle2 className="h-4 w-4" />
               Saved as #{exportableId}
             </span>
-            <button
-              type="button"
-              disabled={exporting !== null}
-              onClick={() => handleExport("excel")}
-              className="btn-outline"
-            >
-              <FileSpreadsheet className="h-3.5 w-3.5" />
-              {exporting === "excel" ? "Exporting…" : "Excel"}
-            </button>
-            <button
-              type="button"
-              disabled={exporting !== null}
-              onClick={() => handleExport("pdf")}
-              className="btn-primary"
-            >
-              <FileText className="h-3.5 w-3.5" />
-              {exporting === "pdf" ? "Exporting…" : "PDF"}
-            </button>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={exporting !== null}
+                onClick={() => handleExport("excel")}
+                className="btn-outline flex-1 sm:flex-initial"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5" />
+                {exporting === "excel" ? "Exporting…" : "Excel"}
+              </button>
+              <button
+                type="button"
+                disabled={exporting !== null}
+                onClick={() => handleExport("pdf")}
+                className="btn-primary flex-1 sm:flex-initial"
+              >
+                <FileText className="h-3.5 w-3.5" />
+                {exporting === "pdf" ? "Exporting…" : "PDF"}
+              </button>
+            </div>
           </div>
         ) : (
           productIds.length >= 2 && (
@@ -211,7 +228,11 @@ export function ComparisonPanel({
                 placeholder="Comparison title"
                 className="input sm:!w-64"
               />
-              <button type="submit" disabled={saving} className="btn-primary">
+              <button
+                type="submit"
+                disabled={saving}
+                className="btn-primary w-full sm:w-auto"
+              >
                 {saving ? "Saving…" : "Save comparison"}
               </button>
             </form>
@@ -229,7 +250,7 @@ export function ComparisonPanel({
       {/* Validation Summary */}
       {validation && (
         <div
-          className={`flex items-start gap-3 border-l-2 px-5 py-4 ${
+          className={`flex items-start gap-3 border-l-2 px-4 py-3.5 sm:px-5 sm:py-4 ${
             validation.is_valid
               ? "border-forest bg-forest-soft text-forest"
               : "border-gold bg-gold-soft text-gold-dark"
@@ -257,28 +278,125 @@ export function ComparisonPanel({
         </div>
       )}
 
-      {/* Matrix */}
-      <div className="card overflow-hidden">
+      {/* Mobile Layout Switcher (< md) */}
+      <div className="flex items-center justify-between md:hidden">
+        <span className="eyebrow">Display layout</span>
+        <div className="inline-flex rounded-sm border border-line bg-paper p-0.5">
+          <button
+            type="button"
+            onClick={() => setMobileMode("cards")}
+            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-sm px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] ${
+              mobileMode === "cards"
+                ? "bg-navy text-ivory"
+                : "text-ink-soft"
+            }`}
+          >
+            <LayoutList className="h-3 w-3" />
+            Cards
+          </button>
+          <button
+            type="button"
+            onClick={() => setMobileMode("table")}
+            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-sm px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] ${
+              mobileMode === "table"
+                ? "bg-navy text-ivory"
+                : "text-ink-soft"
+            }`}
+          >
+            <Table className="h-3 w-3" />
+            Table
+          </button>
+        </div>
+      </div>
+
+      {/* Mobile Stacked Criterion Cards (< md when mobileMode === 'cards') */}
+      <div
+        className={`space-y-3 md:hidden ${
+          mobileMode === "cards" ? "block" : "hidden"
+        }`}
+      >
+        {/* Compared Products Summary Strip */}
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          {matrix.products.map((col) => (
+            <div
+              key={col.product_id}
+              className="card bg-parchment/50 p-3.5 flex items-start justify-between gap-2"
+            >
+              <div className="min-w-0">
+                <p className="font-mono text-xs text-muted">{col.sku}</p>
+                <p className="truncate font-serif text-sm text-ink">
+                  {col.product_name}
+                </p>
+                <p className="text-[11px] text-ink-soft">
+                  {col.brand} · {col.country}
+                </p>
+              </div>
+              <span className="shrink-0 text-xs font-semibold text-gold-dark">
+                {col.unit_price}
+              </span>
+            </div>
+          ))}
+        </div>
+
+        {/* Criterion-by-criterion cards */}
+        {matrix.rows.map((row) => (
+          <div key={row.criterion} className="card overflow-hidden">
+            <div className="border-b border-line bg-parchment px-4 py-2.5">
+              <span className="text-xs font-semibold uppercase tracking-[0.1em] text-ink">
+                {row.criterion}
+              </span>
+            </div>
+            <div className="divide-y divide-line">
+              {matrix.products.map((col) => {
+                const value =
+                  row.values[String(col.product_id)] ?? "Not Provided";
+                return (
+                  <div
+                    key={col.product_id}
+                    className="flex items-baseline justify-between gap-4 px-4 py-2.5 text-xs"
+                  >
+                    <span className="shrink-0 font-mono text-muted">
+                      {col.sku}
+                    </span>
+                    <span
+                      className={`text-right ${cellTone(row.criterion, value)}`}
+                    >
+                      {value}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Side-by-Side Matrix Table (always on md+, or when mobileMode === 'table') */}
+      <div
+        className={`card overflow-hidden ${
+          mobileMode === "table" ? "block" : "hidden md:block"
+        }`}
+      >
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-left">
             <thead>
               <tr className="border-b border-line-strong">
-                <th className="sticky left-0 z-10 min-w-[200px] border-r border-line bg-parchment px-6 py-5 align-bottom">
+                <th className="sticky left-0 z-10 min-w-[140px] sm:min-w-[200px] border-r border-line bg-parchment px-4 py-4 sm:px-6 sm:py-5 align-bottom">
                   <span className="eyebrow">Criterion</span>
                 </th>
                 {matrix.products.map((col) => (
                   <th
                     key={col.product_id}
-                    className="min-w-[220px] border-r border-line bg-paper px-6 py-5 align-top font-normal last:border-r-0"
+                    className="min-w-[190px] sm:min-w-[220px] border-r border-line bg-paper px-4 py-4 sm:px-6 sm:py-5 align-top font-normal last:border-r-0"
                   >
                     <p className="font-mono text-xs text-muted">{col.sku}</p>
-                    <p className="mt-1 font-serif text-base leading-snug text-ink">
+                    <p className="mt-1 font-serif text-sm sm:text-base leading-snug text-ink">
                       {col.product_name}
                     </p>
-                    <p className="mt-2 text-xs text-ink-soft">
+                    <p className="mt-1.5 text-xs text-ink-soft">
                       {col.brand} · {col.country}
                     </p>
-                    <p className="mt-3 text-sm font-semibold text-gold-dark">
+                    <p className="mt-2.5 text-xs sm:text-sm font-semibold text-gold-dark">
                       {col.unit_price}
                     </p>
                   </th>
@@ -291,27 +409,19 @@ export function ComparisonPanel({
                   key={row.criterion}
                   className="border-b border-line last:border-b-0"
                 >
-                  <td className="sticky left-0 z-10 border-r border-line bg-parchment px-6 py-3.5 text-sm text-ink">
+                  <td className="sticky left-0 z-10 border-r border-line bg-parchment px-4 py-3 sm:px-6 sm:py-3.5 text-xs sm:text-sm text-ink">
                     {row.criterion}
                   </td>
                   {matrix.products.map((col) => {
                     const value =
                       row.values[String(col.product_id)] ?? "Not Provided";
-                    const isMuted =
-                      value === "Not Provided" || value === "Not Applicable";
-                    const isStatus = row.criterion === "Validation Status";
-                    const tone = isStatus
-                      ? value === "Compliant"
-                        ? "text-forest font-medium"
-                        : "text-burgundy font-medium"
-                      : isMuted
-                        ? "text-muted italic"
-                        : "text-ink-soft";
-
                     return (
                       <td
                         key={col.product_id}
-                        className={`border-r border-line bg-paper px-6 py-3.5 text-sm last:border-r-0 ${tone}`}
+                        className={`border-r border-line bg-paper px-4 py-3 sm:px-6 sm:py-3.5 text-xs sm:text-sm last:border-r-0 ${cellTone(
+                          row.criterion,
+                          value
+                        )}`}
                       >
                         {value}
                       </td>

@@ -4,9 +4,12 @@ import { useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Search,
+  SlidersHorizontal,
   X,
 } from "lucide-react";
 import { ApiError, fetchProducts } from "@/lib/api";
@@ -73,6 +76,8 @@ export function SelectProductWorkbench({
   const [country, setCountry] = useState("");
   const [searchInput, setSearchInput] = useState("");
   const [searchTerm, setSearchTerm] = useState("");
+  const [showMobileFilters, setShowMobileFilters] = useState(false);
+  const [expandedCardId, setExpandedCardId] = useState<number | null>(null);
 
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
@@ -154,7 +159,9 @@ export function SelectProductWorkbench({
     if (!sourceProduct) return [];
 
     const specNames = Array.from(
-      new Set(products.flatMap((p) => p.specifications.map((s) => s.attribute_name)))
+      new Set(
+        products.flatMap((p) => p.specifications.map((s) => s.attribute_name))
+      )
     );
 
     const baseRows: RequirementRow[] = [
@@ -230,15 +237,31 @@ export function SelectProductWorkbench({
     return { bar: "bg-burgundy", text: "text-burgundy" };
   }
 
+  function resetAllFilters() {
+    setCategoryId("");
+    setClassificationId("");
+    setBrandId("");
+    setCountry("");
+    setSearchInput("");
+    setSearchTerm("");
+  }
+
+  const activeFilterCount = [
+    categoryId,
+    classificationId,
+    brandId,
+    country,
+  ].filter(Boolean).length;
+
   const selectedIds = new Set(selectedProducts.map((p) => p.id));
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6 sm:space-y-8">
       {/* Page Header */}
-      <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
+      <div className="flex flex-col gap-4 sm:gap-6 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <p className="eyebrow">Product Comparison</p>
-          <h1 className="page-title mt-2">Select Products</h1>
+          <h1 className="page-title mt-1.5 sm:mt-2">Select Products</h1>
           <p className="mt-2 max-w-xl text-sm text-ink-soft">
             Choose a reference product, review how others measure against it,
             and select two or more to compare in detail.
@@ -248,88 +271,104 @@ export function SelectProductWorkbench({
           type="button"
           disabled={selectedProducts.length < 2}
           onClick={onRunComparison}
-          className="btn-primary self-start lg:self-auto"
+          className="btn-primary w-full sm:w-auto sm:self-start lg:self-auto"
         >
           Compare Selected ({selectedProducts.length})
         </button>
       </div>
 
-      {/* Filters */}
-      <div className="grid grid-cols-1 gap-3 border-y border-line py-4 sm:grid-cols-2 lg:grid-cols-6">
-        <div className="relative lg:col-span-2">
-          <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted" />
-          <input
-            type="text"
-            value={searchInput}
-            onChange={(e) => setSearchInput(e.target.value)}
-            placeholder="Search by SKU, name, brand or manufacturer"
-            className="input !pl-9"
-          />
+      {/* Filters: Search + collapsible drawer on mobile (<sm), full grid on sm+ */}
+      <div className="border-y border-line py-3.5 sm:py-4 space-y-3">
+        <div className="flex gap-2 sm:hidden">
+          <div className="relative flex-1">
+            <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted" />
+            <input
+              type="text"
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              placeholder="Search SKU, name, brand…"
+              className="input !pl-9"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowMobileFilters((v) => !v)}
+            className="btn-outline shrink-0 !px-3"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}
+          </button>
         </div>
-        <select
-          value={categoryId}
-          onChange={(e) => setCategoryId(e.target.value)}
-          className="input"
+
+        <div
+          className={`${
+            showMobileFilters ? "grid" : "hidden sm:grid"
+          } grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6`}
         >
-          <option value="">All categories</option>
-          {categories.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.name}
-            </option>
-          ))}
-        </select>
-        <select
-          value={classificationId}
-          onChange={(e) => setClassificationId(e.target.value)}
-          className="input"
-        >
-          <option value="">All classifications</option>
-          {classifications.map((cl) => (
-            <option key={cl.id} value={cl.id}>
-              {cl.name}
-            </option>
-          ))}
-        </select>
-        <select
-          value={brandId}
-          onChange={(e) => setBrandId(e.target.value)}
-          className="input"
-        >
-          <option value="">All brands</option>
-          {brands.map((b) => (
-            <option key={b.id} value={b.id}>
-              {b.name}
-            </option>
-          ))}
-        </select>
-        <div className="flex gap-2">
-          <input
-            type="text"
-            value={country}
-            onChange={(e) => setCountry(e.target.value)}
-            placeholder="Country"
+          <div className="relative hidden sm:block lg:col-span-2">
+            <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted" />
+            <input
+              type="text"
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              placeholder="Search by SKU, name, brand or manufacturer"
+              className="input !pl-9"
+            />
+          </div>
+          <select
+            value={categoryId}
+            onChange={(e) => setCategoryId(e.target.value)}
             className="input"
-          />
-          {(categoryId ||
-            classificationId ||
-            brandId ||
-            country ||
-            searchInput) && (
-            <button
-              type="button"
-              onClick={() => {
-                setCategoryId("");
-                setClassificationId("");
-                setBrandId("");
-                setCountry("");
-                setSearchInput("");
-                setSearchTerm("");
-              }}
-              className="btn-outline shrink-0 !px-3"
-            >
-              Reset
-            </button>
-          )}
+          >
+            <option value="">All categories</option>
+            {categories.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+          <select
+            value={classificationId}
+            onChange={(e) => setClassificationId(e.target.value)}
+            className="input"
+          >
+            <option value="">All classifications</option>
+            {classifications.map((cl) => (
+              <option key={cl.id} value={cl.id}>
+                {cl.name}
+              </option>
+            ))}
+          </select>
+          <select
+            value={brandId}
+            onChange={(e) => setBrandId(e.target.value)}
+            className="input"
+          >
+            <option value="">All brands</option>
+            {brands.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.name}
+              </option>
+            ))}
+          </select>
+          <div className="flex gap-2">
+            <input
+              type="text"
+              value={country}
+              onChange={(e) => setCountry(e.target.value)}
+              placeholder="Country"
+              className="input"
+            />
+            {(activeFilterCount > 0 || searchInput) && (
+              <button
+                type="button"
+                onClick={resetAllFilters}
+                className="btn-outline shrink-0 !px-3"
+              >
+                Reset
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
@@ -341,28 +380,28 @@ export function SelectProductWorkbench({
       )}
 
       {loading ? (
-        <div className="card p-16 text-center">
+        <div className="card p-12 sm:p-16 text-center">
           <div className="mx-auto mb-4 h-7 w-7 animate-spin rounded-full border border-gold border-t-transparent" />
           <p className="text-sm text-muted">Loading products…</p>
         </div>
       ) : !sourceProduct ? (
-        <div className="card p-16 text-center">
+        <div className="card p-12 sm:p-16 text-center">
           <p className="section-title">No products found</p>
           <p className="mt-2 text-sm text-muted">
             Adjust the filters above or add a new product.
           </p>
         </div>
       ) : (
-        <div className="card overflow-hidden">
-          {/* Toolbar */}
-          <div className="flex flex-col gap-3 border-b border-line bg-parchment/60 px-6 py-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-center gap-3">
-              <span className="eyebrow">Reference product</span>
+        <div className="space-y-5">
+          {/* Shared Reference Selector & Pagination Bar */}
+          <div className="card flex flex-col gap-3 bg-parchment/60 px-4 py-3.5 sm:px-6 sm:py-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3 min-w-0">
+              <span className="eyebrow shrink-0">Reference product</span>
               <select
                 aria-label="Reference product"
                 value={sourceProduct.id}
                 onChange={(e) => setSourceProductId(Number(e.target.value))}
-                className="input !w-auto !py-1.5 font-mono !text-xs"
+                className="input w-full sm:!w-auto !py-1.5 font-mono !text-xs truncate"
               >
                 {products.map((p) => (
                   <option key={p.id} value={p.id}>
@@ -372,16 +411,16 @@ export function SelectProductWorkbench({
               </select>
             </div>
 
-            <div className="flex items-center gap-4">
+            <div className="flex items-center justify-between sm:justify-end gap-4 border-t border-line pt-2.5 sm:border-0 sm:pt-0">
               <span className="text-xs text-muted">
                 {products.length} results · page {cardPage + 1} of {totalPages}
               </span>
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   disabled={cardPage === 0}
                   onClick={() => setCardPage((p) => Math.max(0, p - 1))}
-                  className="btn-outline !px-2 !py-1.5"
+                  className="btn-outline !min-h-8 !px-2.5 !py-1.5"
                   aria-label="Previous"
                 >
                   <ChevronLeft className="h-3.5 w-3.5" />
@@ -392,7 +431,7 @@ export function SelectProductWorkbench({
                   onClick={() =>
                     setCardPage((p) => Math.min(totalPages - 1, p + 1))
                   }
-                  className="btn-outline !px-2 !py-1.5"
+                  className="btn-outline !min-h-8 !px-2.5 !py-1.5"
                   aria-label="Next"
                 >
                   <ChevronRight className="h-3.5 w-3.5" />
@@ -401,187 +440,374 @@ export function SelectProductWorkbench({
             </div>
           </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[960px] table-fixed border-collapse">
-              <colgroup>
-                <col className="w-[280px]" />
-                {visibleProducts.map((p) => (
-                  <col key={p.id} />
-                ))}
-              </colgroup>
+          {/* ===================================================================
+              Mobile & Tablet Stacked Cards (< lg)
+             =================================================================== */}
+          <div className="space-y-4 lg:hidden">
+            {/* Reference Summary Card */}
+            <div className="card border-gold/40 bg-parchment/50 p-4">
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="eyebrow !text-gold-dark">
+                  Active Reference · {sourceProduct.sku}
+                </span>
+                <span className="text-xs font-semibold text-ink">
+                  {formatPrice(sourceProduct)}
+                </span>
+              </div>
+              <p className="mt-1 font-serif text-base text-ink">
+                {sourceProduct.name}
+              </p>
+              <p className="mt-1 text-xs text-ink-soft">
+                {sourceProduct.brand_name || "—"} ·{" "}
+                {sourceProduct.manufacturer_name || "—"} ·{" "}
+                {sourceProduct.country_of_origin || "—"}
+              </p>
+            </div>
 
-              <thead>
-                <tr className="align-top">
-                  {/* Reference product */}
-                  <th className="border-r border-line bg-ivory/60 p-6 text-left font-normal">
-                    <p className="eyebrow !text-gold">Reference</p>
+            {/* Candidate Product Cards */}
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              {visibleProducts.map((product) => {
+                const isSelected = selectedIds.has(product.id);
+                const percent = getMatchPercent(product);
+                const tone = matchTone(percent);
+                const isSource = product.id === sourceProduct.id;
+                const isExpanded = expandedCardId === product.id;
+
+                return (
+                  <div
+                    key={product.id}
+                    className={`card p-4 transition-colors ${
+                      isSelected ? "border-gold bg-gold-soft/45" : ""
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className={`text-xs font-semibold ${tone.text}`}>
+                        {percent}% match
+                      </span>
+                      {isSource && <span className="tag">Reference</span>}
+                    </div>
+                    <div className="mt-2 h-0.5 w-full bg-line">
+                      <div
+                        className={`h-0.5 ${tone.bar}`}
+                        style={{ width: `${percent}%` }}
+                      />
+                    </div>
+
                     <p className="mt-3 font-mono text-xs text-muted">
-                      {sourceProduct.sku}
+                      {product.sku}
                     </p>
-                    <p className="mt-1 font-serif text-lg leading-snug text-ink">
-                      {sourceProduct.name}
+                    <p className="mt-0.5 font-serif text-base leading-snug text-ink">
+                      {product.name}
                     </p>
-                    <dl className="mt-5 space-y-2 text-xs">
-                      {[
-                        ["Brand", sourceProduct.brand_name || "—"],
-                        ["Manufacturer", sourceProduct.manufacturer_name || "—"],
-                        ["Origin", sourceProduct.country_of_origin || "—"],
-                        ["Price", formatPrice(sourceProduct)],
-                      ].map(([k, v]) => (
-                        <div key={k} className="flex justify-between gap-3">
-                          <dt className="text-muted">{k}</dt>
-                          <dd className="truncate text-right text-ink">{v}</dd>
-                        </div>
-                      ))}
+
+                    <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5 border-y border-line py-3 text-xs">
+                      <div>
+                        <dt className="text-muted">Brand</dt>
+                        <dd className="truncate font-medium text-ink">
+                          {product.brand_name || "—"}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-muted">Origin</dt>
+                        <dd className="font-medium text-ink">
+                          {product.country_of_origin || "—"}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-muted">Contact</dt>
+                        <dd className="truncate font-medium text-ink">
+                          {product.contact_name || "—"}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-muted">Price</dt>
+                        <dd className="font-semibold text-ink">
+                          {formatPrice(product)}
+                        </dd>
+                      </div>
                     </dl>
-                  </th>
 
-                  {/* Candidate products */}
-                  {visibleProducts.map((product) => {
-                    const isSelected = selectedIds.has(product.id);
-                    const percent = getMatchPercent(product);
-                    const tone = matchTone(percent);
-                    const isSource = product.id === sourceProduct.id;
+                    {/* Expandable Requirement Checklist */}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedCardId(isExpanded ? null : product.id)
+                      }
+                      className="mt-3 flex w-full cursor-pointer items-center justify-between py-1 text-left text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-soft"
+                    >
+                      <span>
+                        Requirements ({requirementRows.length})
+                      </span>
+                      {isExpanded ? (
+                        <ChevronUp className="h-3.5 w-3.5 text-muted" />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5 text-muted" />
+                      )}
+                    </button>
 
-                    return (
-                      <th
-                        key={product.id}
-                        className={`border-r border-line p-5 text-left font-normal transition-colors last:border-r-0 ${
-                          isSelected ? "bg-gold-soft/60" : "bg-paper"
+                    {isExpanded && (
+                      <div className="mt-2 divide-y divide-line/70 rounded-sm border border-line bg-paper px-3 py-1">
+                        {requirementRows.map((row) => {
+                          const matched = row.isMatch(product);
+                          const value = row.getProductValue(product);
+                          return (
+                            <div
+                              key={row.key}
+                              className="flex items-center justify-between gap-2 py-2 text-xs"
+                            >
+                              <span className="text-muted">{row.label}</span>
+                              <span className="inline-flex items-center gap-1.5 min-w-0">
+                                {matched ? (
+                                  <Check
+                                    className="h-3.5 w-3.5 shrink-0 text-forest"
+                                    strokeWidth={2.5}
+                                  />
+                                ) : (
+                                  <X
+                                    className="h-3.5 w-3.5 shrink-0 text-burgundy"
+                                    strokeWidth={2.5}
+                                  />
+                                )}
+                                <span
+                                  className={`truncate max-w-[150px] ${
+                                    matched ? "text-ink" : "text-burgundy"
+                                  }`}
+                                >
+                                  {value}
+                                </span>
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    <div className="mt-4 flex gap-2">
+                      {!isSource && !isSelected && (
+                        <button
+                          type="button"
+                          onClick={() => setSourceProductId(product.id)}
+                          className="btn-outline flex-1 !px-2 !text-[10px]"
+                        >
+                          Set reference
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onToggleProduct(product)}
+                        className={`flex-1 !px-3 !text-[10px] ${
+                          isSelected ? "btn-gold" : "btn-primary"
                         }`}
                       >
-                        <div className="flex items-center justify-between">
-                          <span className={`text-xs font-semibold ${tone.text}`}>
-                            {percent}% match
-                          </span>
-                          {isSource && <span className="tag">Reference</span>}
-                        </div>
-                        <div className="mt-2 h-0.5 w-full bg-line">
-                          <div
-                            className={`h-0.5 ${tone.bar}`}
-                            style={{ width: `${percent}%` }}
-                          />
-                        </div>
+                        {isSelected ? "Selected" : "Select"}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
 
-                        <p className="mt-4 font-mono text-xs text-muted">
-                          {product.sku}
-                        </p>
-                        <p className="mt-1 line-clamp-2 min-h-[2.75rem] font-serif text-base leading-snug text-ink">
-                          {product.name}
-                        </p>
-
-                        <dl className="mt-4 space-y-1.5 text-xs">
-                          <div className="flex justify-between gap-2">
-                            <dt className="text-muted">Brand</dt>
-                            <dd className="truncate text-ink">
-                              {product.brand_name || "—"}
-                            </dd>
-                          </div>
-                          <div className="flex justify-between gap-2">
-                            <dt className="text-muted">Origin</dt>
-                            <dd className="text-ink">
-                              {product.country_of_origin || "—"}
-                            </dd>
-                          </div>
-                          <div className="flex justify-between gap-2">
-                            <dt className="text-muted">Contact</dt>
-                            <dd className="truncate text-ink">
-                              {product.contact_name || "—"}
-                            </dd>
-                          </div>
-                          <div className="flex justify-between gap-2">
-                            <dt className="text-muted">Price</dt>
-                            <dd className="font-semibold text-ink">
-                              {formatPrice(product)}
-                            </dd>
-                          </div>
-                        </dl>
-
-                        <div className="mt-5 flex gap-2">
-                          {!isSource && !isSelected && (
-                            <button
-                              type="button"
-                              onClick={() => setSourceProductId(product.id)}
-                              className="btn-outline flex-1 !px-2 !text-[10px]"
-                            >
-                              Set reference
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => onToggleProduct(product)}
-                            className={`flex-1 !px-2 !text-[10px] ${
-                              isSelected ? "btn-gold" : "btn-primary"
-                            }`}
-                          >
-                            {isSelected ? "Selected" : "Select"}
-                          </button>
-                        </div>
-                      </th>
-                    );
-                  })}
-                </tr>
-              </thead>
-
-              <tbody>
-                <tr className="border-y border-line bg-parchment/60">
-                  <td className="border-r border-line px-6 py-2.5">
-                    <span className="eyebrow">Requirements</span>
-                  </td>
+          {/* ===================================================================
+              Desktop Multi-Column Table (lg+)
+             =================================================================== */}
+          <div className="card hidden overflow-hidden lg:block">
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[960px] table-fixed border-collapse">
+                <colgroup>
+                  <col className="w-[280px]" />
                   {visibleProducts.map((p) => (
-                    <td
-                      key={p.id}
-                      className="border-r border-line px-5 py-2.5 last:border-r-0"
-                    />
+                    <col key={p.id} />
                   ))}
-                </tr>
+                </colgroup>
 
-                {requirementRows.map((row) => (
-                  <tr key={row.key} className="border-b border-line last:border-b-0">
-                    <td className="border-r border-line px-6 py-3.5">
-                      <div className="flex items-baseline justify-between gap-3">
-                        <span className="text-sm text-ink">{row.label}</span>
-                        <span
-                          title={row.sourceValue}
-                          className="truncate text-xs text-muted"
-                        >
-                          {row.sourceValue}
-                        </span>
-                      </div>
-                    </td>
+                <thead>
+                  <tr className="align-top">
+                    <th className="border-r border-line bg-ivory/60 p-6 text-left font-normal">
+                      <p className="eyebrow !text-gold">Reference</p>
+                      <p className="mt-3 font-mono text-xs text-muted">
+                        {sourceProduct.sku}
+                      </p>
+                      <p className="mt-1 font-serif text-lg leading-snug text-ink">
+                        {sourceProduct.name}
+                      </p>
+                      <dl className="mt-5 space-y-2 text-xs">
+                        {[
+                          ["Brand", sourceProduct.brand_name || "—"],
+                          [
+                            "Manufacturer",
+                            sourceProduct.manufacturer_name || "—",
+                          ],
+                          ["Origin", sourceProduct.country_of_origin || "—"],
+                          ["Price", formatPrice(sourceProduct)],
+                        ].map(([k, v]) => (
+                          <div key={k} className="flex justify-between gap-3">
+                            <dt className="text-muted">{k}</dt>
+                            <dd className="truncate text-right text-ink">{v}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                    </th>
 
                     {visibleProducts.map((product) => {
-                      const matched = row.isMatch(product);
-                      const value = row.getProductValue(product);
+                      const isSelected = selectedIds.has(product.id);
+                      const percent = getMatchPercent(product);
+                      const tone = matchTone(percent);
+                      const isSource = product.id === sourceProduct.id;
+
                       return (
-                        <td
+                        <th
                           key={product.id}
-                          title={`${row.label}: ${value}`}
-                          className={`border-r border-line px-5 py-3.5 last:border-r-0 ${
-                            selectedIds.has(product.id) ? "bg-gold-soft/30" : ""
+                          className={`border-r border-line p-5 text-left font-normal transition-colors last:border-r-0 ${
+                            isSelected ? "bg-gold-soft/60" : "bg-paper"
                           }`}
                         >
-                          <div className="flex items-center gap-2">
-                            {matched ? (
-                              <Check className="h-3.5 w-3.5 shrink-0 text-forest" strokeWidth={2.5} />
-                            ) : (
-                              <X className="h-3.5 w-3.5 shrink-0 text-burgundy" strokeWidth={2.5} />
-                            )}
+                          <div className="flex items-center justify-between">
                             <span
-                              className={`truncate text-xs ${
-                                matched ? "text-ink-soft" : "text-burgundy"
+                              className={`text-xs font-semibold ${tone.text}`}
+                            >
+                              {percent}% match
+                            </span>
+                            {isSource && <span className="tag">Reference</span>}
+                          </div>
+                          <div className="mt-2 h-0.5 w-full bg-line">
+                            <div
+                              className={`h-0.5 ${tone.bar}`}
+                              style={{ width: `${percent}%` }}
+                            />
+                          </div>
+
+                          <p className="mt-4 font-mono text-xs text-muted">
+                            {product.sku}
+                          </p>
+                          <p className="mt-1 line-clamp-2 min-h-[2.75rem] font-serif text-base leading-snug text-ink">
+                            {product.name}
+                          </p>
+
+                          <dl className="mt-4 space-y-1.5 text-xs">
+                            <div className="flex justify-between gap-2">
+                              <dt className="text-muted">Brand</dt>
+                              <dd className="truncate text-ink">
+                                {product.brand_name || "—"}
+                              </dd>
+                            </div>
+                            <div className="flex justify-between gap-2">
+                              <dt className="text-muted">Origin</dt>
+                              <dd className="text-ink">
+                                {product.country_of_origin || "—"}
+                              </dd>
+                            </div>
+                            <div className="flex justify-between gap-2">
+                              <dt className="text-muted">Contact</dt>
+                              <dd className="truncate text-ink">
+                                {product.contact_name || "—"}
+                              </dd>
+                            </div>
+                            <div className="flex justify-between gap-2">
+                              <dt className="text-muted">Price</dt>
+                              <dd className="font-semibold text-ink">
+                                {formatPrice(product)}
+                              </dd>
+                            </div>
+                          </dl>
+
+                          <div className="mt-5 flex gap-2">
+                            {!isSource && !isSelected && (
+                              <button
+                                type="button"
+                                onClick={() => setSourceProductId(product.id)}
+                                className="btn-outline flex-1 !px-2 !text-[10px]"
+                              >
+                                Set reference
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => onToggleProduct(product)}
+                              className={`flex-1 !px-2 !text-[10px] ${
+                                isSelected ? "btn-gold" : "btn-primary"
                               }`}
                             >
-                              {value}
-                            </span>
+                              {isSelected ? "Selected" : "Select"}
+                            </button>
                           </div>
-                        </td>
+                        </th>
                       );
                     })}
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+
+                <tbody>
+                  <tr className="border-y border-line bg-parchment/60">
+                    <td className="border-r border-line px-6 py-2.5">
+                      <span className="eyebrow">Requirements</span>
+                    </td>
+                    {visibleProducts.map((p) => (
+                      <td
+                        key={p.id}
+                        className="border-r border-line px-5 py-2.5 last:border-r-0"
+                      />
+                    ))}
+                  </tr>
+
+                  {requirementRows.map((row) => (
+                    <tr
+                      key={row.key}
+                      className="border-b border-line last:border-b-0"
+                    >
+                      <td className="border-r border-line px-6 py-3.5">
+                        <div className="flex items-baseline justify-between gap-3">
+                          <span className="text-sm text-ink">{row.label}</span>
+                          <span
+                            title={row.sourceValue}
+                            className="truncate text-xs text-muted"
+                          >
+                            {row.sourceValue}
+                          </span>
+                        </div>
+                      </td>
+
+                      {visibleProducts.map((product) => {
+                        const matched = row.isMatch(product);
+                        const value = row.getProductValue(product);
+                        return (
+                          <td
+                            key={product.id}
+                            title={`${row.label}: ${value}`}
+                            className={`border-r border-line px-5 py-3.5 last:border-r-0 ${
+                              selectedIds.has(product.id)
+                                ? "bg-gold-soft/30"
+                                : ""
+                            }`}
+                          >
+                            <div className="flex items-center gap-2">
+                              {matched ? (
+                                <Check
+                                  className="h-3.5 w-3.5 shrink-0 text-forest"
+                                  strokeWidth={2.5}
+                                />
+                              ) : (
+                                <X
+                                  className="h-3.5 w-3.5 shrink-0 text-burgundy"
+                                  strokeWidth={2.5}
+                                />
+                              )}
+                              <span
+                                className={`truncate text-xs ${
+                                  matched ? "text-ink-soft" : "text-burgundy"
+                                }`}
+                              >
+                                {value}
+                              </span>
+                            </div>
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}

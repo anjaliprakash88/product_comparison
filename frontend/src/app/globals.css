@@ -35,6 +35,7 @@ body {
   color: var(--color-ink);
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
 }
 
 ::selection {
@@ -43,7 +44,7 @@ body {
 }
 
 /* =======================================================================
-   Reusable Component Styles (Tailwind v4 compatible)
+   Reusable Component Styles (Mobile-first & Tailwind v4 compatible)
    ======================================================================= */
 @layer components {
   .card {
@@ -51,15 +52,15 @@ body {
   }
 
   .eyebrow {
-    @apply text-[10px] font-semibold uppercase tracking-[0.2em] text-muted;
+    @apply text-[10px] font-semibold uppercase tracking-[0.18em] sm:tracking-[0.2em] text-muted;
   }
 
   .page-title {
-    @apply font-serif text-3xl font-normal tracking-tight text-ink;
+    @apply font-serif text-2xl sm:text-3xl font-normal tracking-tight text-ink;
   }
 
   .section-title {
-    @apply font-serif text-lg font-normal text-ink;
+    @apply font-serif text-base sm:text-lg font-normal text-ink;
   }
 
   .gold-rule {
@@ -70,20 +71,21 @@ body {
     @apply mb-1.5 block text-[11px] font-medium uppercase tracking-[0.12em] text-ink-soft;
   }
 
+  /* 16px on mobile prevents iOS Safari auto-zoom on input focus */
   .input {
-    @apply w-full rounded-sm border border-line bg-paper px-3 py-2 text-sm text-ink transition placeholder:text-muted/70 focus:border-gold focus:ring-1 focus:ring-gold/30 focus:outline-none;
+    @apply w-full rounded-sm border border-line bg-paper px-3 py-2.5 sm:py-2 text-base sm:text-sm text-ink transition placeholder:text-muted/70 focus:border-gold focus:ring-1 focus:ring-gold/30 focus:outline-none;
   }
 
   .btn-primary {
-    @apply inline-flex cursor-pointer items-center justify-center gap-2 rounded-sm bg-navy px-4 py-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-ivory transition hover:bg-navy-deep disabled:cursor-not-allowed disabled:opacity-40;
+    @apply inline-flex min-h-10 sm:min-h-0 cursor-pointer items-center justify-center gap-2 rounded-sm bg-navy px-4 py-2.5 sm:py-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-ivory transition hover:bg-navy-deep disabled:cursor-not-allowed disabled:opacity-40;
   }
 
   .btn-gold {
-    @apply inline-flex cursor-pointer items-center justify-center gap-2 rounded-sm bg-gold px-4 py-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-paper transition hover:bg-gold-dark disabled:cursor-not-allowed disabled:opacity-40;
+    @apply inline-flex min-h-10 sm:min-h-0 cursor-pointer items-center justify-center gap-2 rounded-sm bg-gold px-4 py-2.5 sm:py-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-paper transition hover:bg-gold-dark disabled:cursor-not-allowed disabled:opacity-40;
   }
 
   .btn-outline {
-    @apply inline-flex cursor-pointer items-center justify-center gap-2 rounded-sm border border-line-strong bg-paper px-4 py-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-soft transition hover:border-gold hover:text-ink disabled:cursor-not-allowed disabled:opacity-40;
+    @apply inline-flex min-h-10 sm:min-h-0 cursor-pointer items-center justify-center gap-2 rounded-sm border border-line-strong bg-paper px-4 py-2.5 sm:py-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-soft transition hover:border-gold hover:text-ink disabled:cursor-not-allowed disabled:opacity-40;
   }
 
   .tag {

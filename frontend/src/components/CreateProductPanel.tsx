@@ -57,7 +57,7 @@ function Section({
   children: ReactNode;
 }) {
   return (
-    <section className="grid gap-6 border-t border-line py-10 lg:grid-cols-[260px_1fr]">
+    <section className="grid gap-5 sm:gap-6 border-t border-line py-7 sm:py-10 lg:grid-cols-[260px_1fr]">
       <div>
         <p className="font-serif text-2xl text-gold">{numeral}</p>
         <h3 className="section-title mt-1">{title}</h3>
@@ -400,7 +400,7 @@ export function CreateProductPanel({
         <button
           type="submit"
           disabled={submitting}
-          className="btn-primary self-start lg:self-auto"
+          className="btn-primary w-full sm:w-auto sm:self-start lg:self-auto"
         >
           {submitting ? "Saving…" : "Save product"}
         </button>
@@ -834,45 +834,46 @@ export function CreateProductPanel({
                 </option>
               ))}
             </select>
-            <div className="flex gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
               <input
                 type="text"
                 value={newPocName}
                 onChange={(e) => setNewPocName(e.target.value)}
                 placeholder="Name"
-                className="input !text-xs"
+                className="input !py-1.5 !text-xs"
               />
               <input
                 type="email"
                 value={newPocEmail}
                 onChange={(e) => setNewPocEmail(e.target.value)}
                 placeholder="Email"
-                className="input !text-xs"
+                className="input !py-1.5 !text-xs"
               />
               <input
                 type="text"
                 value={newPocPhone}
                 onChange={(e) => setNewPocPhone(e.target.value)}
                 placeholder="Phone"
-                className="input !text-xs"
+                className="input !py-1.5 !text-xs"
               />
               <button
                 type="button"
                 onClick={handleQuickAddContact}
-                className="btn-outline shrink-0 !px-3"
+                className="btn-outline !py-1.5"
               >
                 <Plus className="h-3 w-3" />
+                Add contact
               </button>
             </div>
           </div>
         </div>
       </Section>
 
-      <div className="flex justify-end border-t border-line pt-8">
+      <div className="flex justify-end border-t border-line pt-6 sm:pt-8">
         <button
           type="submit"
           disabled={submitting}
-          className="btn-primary !px-8 !py-3"
+          className="btn-primary w-full sm:w-auto !px-8 !py-3"
         >
           {submitting ? "Saving…" : "Save product"}
         </button>
