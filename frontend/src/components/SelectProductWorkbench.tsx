@@ -24,8 +24,6 @@ import {
 } from "@/lib/api";
 import {
   USD_TO_AED_RATE,
-  computePriceSpread,
-  formatAmount,
   formatDualPrice,
   type CurrencyDisplayMode,
 } from "@/lib/currency";
@@ -345,14 +343,6 @@ export function SelectProductWorkbench({
     maxPrice,
   ].filter(Boolean).length;
 
-  const priceStats = useMemo(
-    () =>
-      computePriceSpread(
-        products.map((p) => ({ amount: p.unit_price, currency: p.currency }))
-      ),
-    [products]
-  );
-
   const selectedIds = new Set(selectedProducts.map((p) => p.id));
 
   return (
@@ -536,48 +526,6 @@ export function SelectProductWorkbench({
           </div>
         </div>
       </div>
-
-      {/* Unit Price Min / Max / Spread (Max - Min) Summary Bar */}
-      {priceStats && !loading && (
-        <div className="card grid grid-cols-1 divide-y divide-line bg-parchment/45 sm:grid-cols-4 sm:divide-x sm:divide-y-0">
-          <div className="px-4 py-3 sm:px-5">
-            <p className="eyebrow">Minimum price</p>
-            <p className="mt-1 text-sm font-semibold text-ink">
-              USD {formatAmount(priceStats.minUsd)}
-            </p>
-            <p className="text-xs text-muted">
-              AED {formatAmount(priceStats.minAed)}
-            </p>
-          </div>
-          <div className="px-4 py-3 sm:px-5">
-            <p className="eyebrow">Maximum price</p>
-            <p className="mt-1 text-sm font-semibold text-ink">
-              USD {formatAmount(priceStats.maxUsd)}
-            </p>
-            <p className="text-xs text-muted">
-              AED {formatAmount(priceStats.maxAed)}
-            </p>
-          </div>
-          <div className="px-4 py-3 sm:px-5">
-            <p className="eyebrow !text-gold-dark">Max − Min difference</p>
-            <p className="mt-1 text-sm font-semibold text-gold-dark">
-              USD {formatAmount(priceStats.spreadUsd)}
-            </p>
-            <p className="text-xs text-ink-soft">
-              AED {formatAmount(priceStats.spreadAed)}
-            </p>
-          </div>
-          <div className="px-4 py-3 sm:px-5">
-            <p className="eyebrow">Conversion rate</p>
-            <p className="mt-1 text-sm font-serif text-ink">
-              1 USD = {USD_TO_AED_RATE} AED
-            </p>
-            <p className="text-xs text-muted">
-              Across {priceStats.count} priced product{priceStats.count === 1 ? "" : "s"}
-            </p>
-          </div>
-        </div>
-      )}
 
       {error && (
         <div className="flex items-start gap-2.5 rounded-sm border border-burgundy/30 bg-burgundy-soft p-4 text-sm text-burgundy">
