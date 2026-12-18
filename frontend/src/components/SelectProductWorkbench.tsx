@@ -8,16 +8,33 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Paperclip,
+  Plus,
   Search,
   SlidersHorizontal,
+  Trash2,
   X,
 } from "lucide-react";
-import { ApiError, fetchProducts } from "@/lib/api";
+import {
+  ApiError,
+  deleteProductDocument,
+  fetchProducts,
+  getProductDocumentDownloadUrl,
+  uploadProductDocument,
+} from "@/lib/api";
+import {
+  USD_TO_AED_RATE,
+  computePriceSpread,
+  formatAmount,
+  formatDualPrice,
+  type CurrencyDisplayMode,
+} from "@/lib/currency";
 import type {
   Brand,
   Product,
   ProductCategory,
   ProductClassification,
+  ProductDocumentType,
 } from "@/types/api";
 
 interface SelectProductWorkbenchProps {
@@ -45,8 +62,14 @@ function getSpecValue(product: Product, attrName: string): string {
   const found = product.specifications.find(
     (s) => s.attribute_name.toLowerCase() === attrName.toLowerCase()
   );
-  if (!found || !found.value_text) return "Not Provided";
-  return found.unit ? `${found.value_text} ${found.unit}` : found.value_text;
+  if (!found) return "Not Provided";
+  const raw =
+    found.value_text ||
+    (Array.isArray(found.value_json)
+      ? found.value_json.map(String).join(", ")
+      : "");
+  if (!raw) return "Not Provided";
+  return found.unit ? `${raw} ${found.unit}` : raw;
 }
 
 function getCertNames(product: Product): string {
@@ -54,10 +77,11 @@ function getCertNames(product: Product): string {
   return product.certificates.map((c) => c.certificate_name).join(", ");
 }
 
-function formatPrice(product: Product): string {
-  return product.unit_price
-    ? `${product.currency} ${product.unit_price}`
-    : "—";
+function formatPrice(
+  product: Product,
+  mode: CurrencyDisplayMode = "BOTH"
+): string {
+  return formatDualPrice(product.unit_price, product.currency, mode);
 }
 
 export function SelectProductWorkbench({
@@ -74,10 +98,25 @@ export function SelectProductWorkbench({
   const [classificationId, setClassificationId] = useState("");
   const [brandId, setBrandId] = useState("");
   const [country, setCountry] = useState("");
+  const [minPrice, setMinPrice] = useState("");
+  const [maxPrice, setMaxPrice] = useState("");
+  const [filterCurrency, setFilterCurrency] = useState<"USD" | "AED">("USD");
+  const [currencyMode, setCurrencyMode] =
+    useState<CurrencyDisplayMode>("BOTH");
   const [searchInput, setSearchInput] = useState("");
   const [searchTerm, setSearchTerm] = useState("");
   const [showMobileFilters, setShowMobileFilters] = useState(false);
   const [expandedCardId, setExpandedCardId] = useState<number | null>(null);
+  // Quick document uploader modal/drawer for existing products
+  const [docTargetProduct, setDocTargetProduct] = useState<Product | null>(
+    null
+  );
+  const [uploadTitle, setUploadTitle] = useState("");
+  const [uploadType, setUploadType] =
+    useState<ProductDocumentType>("datasheet");
+  const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [uploadingDoc, setUploadingDoc] = useState(false);
+  const [localDocRefresh, setLocalDocRefresh] = useState(0);
 
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
@@ -105,6 +144,9 @@ export function SelectProductWorkbench({
           brandId: brandId ? Number(brandId) : null,
           country,
           search: searchTerm,
+          minPrice,
+          maxPrice,
+          priceCurrency: filterCurrency,
           page: 1,
           pageSize: 50,
         });
@@ -138,8 +180,12 @@ export function SelectProductWorkbench({
     classificationId,
     brandId,
     country,
+    minPrice,
+    maxPrice,
+    filterCurrency,
     searchTerm,
     refreshKey,
+    localDocRefresh,
     onAuthExpired,
   ]);
 
@@ -242,8 +288,52 @@ export function SelectProductWorkbench({
     setClassificationId("");
     setBrandId("");
     setCountry("");
+    setMinPrice("");
+    setMaxPrice("");
+    setFilterCurrency("USD");
     setSearchInput("");
     setSearchTerm("");
+  }
+
+  async function handleQuickDocUpload(e: React.FormEvent) {
+    e.preventDefault();
+    if (!docTargetProduct || !uploadFile) return;
+    setUploadingDoc(true);
+    setError(null);
+    try {
+      const fallback = uploadFile.name.replace(/\.[^/.]+$/, "");
+      await uploadProductDocument({
+        productId: docTargetProduct.id,
+        title: uploadTitle.trim() || fallback || uploadFile.name,
+        documentType: uploadType,
+        file: uploadFile,
+      });
+      setUploadTitle("");
+      setUploadFile(null);
+      setDocTargetProduct(null);
+      setLocalDocRefresh((k) => k + 1);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        onAuthExpired();
+        return;
+      }
+      setError(
+        err instanceof Error ? err.message : "Failed to upload document."
+      );
+    } finally {
+      setUploadingDoc(false);
+    }
+  }
+
+  async function handleDeleteDoc(docId: number) {
+    try {
+      await deleteProductDocument(docId);
+      setLocalDocRefresh((k) => k + 1);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to remove document."
+      );
+    }
   }
 
   const activeFilterCount = [
@@ -251,7 +341,17 @@ export function SelectProductWorkbench({
     classificationId,
     brandId,
     country,
+    minPrice,
+    maxPrice,
   ].filter(Boolean).length;
+
+  const priceStats = useMemo(
+    () =>
+      computePriceSpread(
+        products.map((p) => ({ amount: p.unit_price, currency: p.currency }))
+      ),
+    [products]
+  );
 
   const selectedIds = new Set(selectedProducts.map((p) => p.id));
 
@@ -267,14 +367,40 @@ export function SelectProductWorkbench({
             and select two or more to compare in detail.
           </p>
         </div>
-        <button
-          type="button"
-          disabled={selectedProducts.length < 2}
-          onClick={onRunComparison}
-          className="btn-primary w-full sm:w-auto sm:self-start lg:self-auto"
-        >
-          Compare Selected ({selectedProducts.length})
-        </button>
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:self-start lg:self-auto">
+          {/* Currency Display Switcher */}
+          <div className="inline-flex rounded-sm border border-line bg-paper p-0.5 self-start sm:self-auto">
+            {(
+              [
+                ["BOTH", "USD + AED"],
+                ["USD", "USD"],
+                ["AED", "AED"],
+              ] as [CurrencyDisplayMode, string][]
+            ).map(([mode, label]) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => setCurrencyMode(mode)}
+                className={`cursor-pointer rounded-sm px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] transition ${
+                  currencyMode === mode
+                    ? "bg-navy text-ivory"
+                    : "text-ink-soft hover:text-ink"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            disabled={selectedProducts.length < 2}
+            onClick={onRunComparison}
+            className="btn-primary w-full sm:w-auto"
+          >
+            Compare Selected ({selectedProducts.length})
+          </button>
+        </div>
       </div>
 
       {/* Filters: Search + collapsible drawer on mobile (<sm), full grid on sm+ */}
@@ -359,11 +485,50 @@ export function SelectProductWorkbench({
               placeholder="Country"
               className="input"
             />
+          </div>
+
+          {/* Second Filter Row: Unit Price Min / Max + Currency */}
+          <div className="flex flex-col gap-2.5 sm:col-span-2 lg:col-span-6 sm:flex-row sm:items-center">
+            <span className="eyebrow shrink-0">Unit price range</span>
+            <div className="grid grid-cols-3 gap-2 sm:flex sm:items-center">
+              <select
+                aria-label="Filter currency"
+                value={filterCurrency}
+                onChange={(e) =>
+                  setFilterCurrency(e.target.value as "USD" | "AED")
+                }
+                className="input sm:!w-24"
+              >
+                <option value="USD">USD</option>
+                <option value="AED">AED</option>
+              </select>
+              <input
+                type="number"
+                step="0.01"
+                min={0}
+                value={minPrice}
+                onChange={(e) => setMinPrice(e.target.value)}
+                placeholder={`Min (${filterCurrency})`}
+                className="input sm:!w-36"
+              />
+              <input
+                type="number"
+                step="0.01"
+                min={0}
+                value={maxPrice}
+                onChange={(e) => setMaxPrice(e.target.value)}
+                placeholder={`Max (${filterCurrency})`}
+                className="input sm:!w-36"
+              />
+            </div>
+            <span className="text-[11px] text-muted sm:ml-2">
+              Rate: 1 USD = {USD_TO_AED_RATE} AED
+            </span>
             {(activeFilterCount > 0 || searchInput) && (
               <button
                 type="button"
                 onClick={resetAllFilters}
-                className="btn-outline shrink-0 !px-3"
+                className="btn-outline sm:ml-auto shrink-0 !px-3"
               >
                 Reset
               </button>
@@ -372,10 +537,140 @@ export function SelectProductWorkbench({
         </div>
       </div>
 
+      {/* Unit Price Min / Max / Spread (Max - Min) Summary Bar */}
+      {priceStats && !loading && (
+        <div className="card grid grid-cols-1 divide-y divide-line bg-parchment/45 sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+          <div className="px-4 py-3 sm:px-5">
+            <p className="eyebrow">Minimum price</p>
+            <p className="mt-1 text-sm font-semibold text-ink">
+              USD {formatAmount(priceStats.minUsd)}
+            </p>
+            <p className="text-xs text-muted">
+              AED {formatAmount(priceStats.minAed)}
+            </p>
+          </div>
+          <div className="px-4 py-3 sm:px-5">
+            <p className="eyebrow">Maximum price</p>
+            <p className="mt-1 text-sm font-semibold text-ink">
+              USD {formatAmount(priceStats.maxUsd)}
+            </p>
+            <p className="text-xs text-muted">
+              AED {formatAmount(priceStats.maxAed)}
+            </p>
+          </div>
+          <div className="px-4 py-3 sm:px-5">
+            <p className="eyebrow !text-gold-dark">Max − Min difference</p>
+            <p className="mt-1 text-sm font-semibold text-gold-dark">
+              USD {formatAmount(priceStats.spreadUsd)}
+            </p>
+            <p className="text-xs text-ink-soft">
+              AED {formatAmount(priceStats.spreadAed)}
+            </p>
+          </div>
+          <div className="px-4 py-3 sm:px-5">
+            <p className="eyebrow">Conversion rate</p>
+            <p className="mt-1 text-sm font-serif text-ink">
+              1 USD = {USD_TO_AED_RATE} AED
+            </p>
+            <p className="text-xs text-muted">
+              Across {priceStats.count} priced product{priceStats.count === 1 ? "" : "s"}
+            </p>
+          </div>
+        </div>
+      )}
+
       {error && (
         <div className="flex items-start gap-2.5 rounded-sm border border-burgundy/30 bg-burgundy-soft p-4 text-sm text-burgundy">
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
           <span>{error}</span>
+        </div>
+      )}
+
+      {/* Quick Attach General Document Modal */}
+      {docTargetProduct && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4">
+          <form
+            onSubmit={handleQuickDocUpload}
+            className="card w-full max-w-md p-6 space-y-4 shadow-xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="eyebrow !text-gold-dark">Attach Document</p>
+                <h3 className="section-title mt-1">
+                  {docTargetProduct.sku} — {docTargetProduct.name}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDocTargetProduct(null)}
+                className="cursor-pointer p-1 text-muted hover:text-ink"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div>
+              <label className="field-label">Document type</label>
+              <select
+                value={uploadType}
+                onChange={(e) =>
+                  setUploadType(e.target.value as ProductDocumentType)
+                }
+                className="input"
+              >
+                <option value="datasheet">Technical Datasheet</option>
+                <option value="drawing">Technical Drawing</option>
+                <option value="brochure">Catalog / Brochure</option>
+                <option value="manual">User / Installation Manual</option>
+                <option value="sds">Safety Data Sheet (SDS)</option>
+                <option value="other">Other Document</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="field-label">Document title</label>
+              <input
+                type="text"
+                value={uploadTitle}
+                onChange={(e) => setUploadTitle(e.target.value)}
+                placeholder="e.g. GV-001 Technical Datasheet"
+                className="input"
+              />
+            </div>
+
+            <div>
+              <label className="field-label">File *</label>
+              <input
+                type="file"
+                required
+                onChange={(e) => {
+                  const f = e.target.files?.[0] ?? null;
+                  setUploadFile(f);
+                  if (f && !uploadTitle.trim()) {
+                    setUploadTitle(f.name.replace(/\.[^/.]+$/, ""));
+                  }
+                }}
+                className="input !py-1.5 !text-xs"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setDocTargetProduct(null)}
+                className="btn-outline"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={uploadingDoc || !uploadFile}
+                className="btn-primary"
+              >
+                {uploadingDoc ? "Uploading…" : "Upload"}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 
@@ -451,7 +746,7 @@ export function SelectProductWorkbench({
                   Active Reference · {sourceProduct.sku}
                 </span>
                 <span className="text-xs font-semibold text-ink">
-                  {formatPrice(sourceProduct)}
+                  {formatPrice(sourceProduct, currencyMode)}
                 </span>
               </div>
               <p className="mt-1 font-serif text-base text-ink">
@@ -519,13 +814,59 @@ export function SelectProductWorkbench({
                           {product.contact_name || "—"}
                         </dd>
                       </div>
-                      <div>
-                        <dt className="text-muted">Price</dt>
+                      <div className="col-span-2">
+                        <dt className="text-muted">Unit Price</dt>
                         <dd className="font-semibold text-ink">
-                          {formatPrice(product)}
+                          {formatPrice(product, currencyMode)}
                         </dd>
                       </div>
                     </dl>
+
+                    {/* Attached General Documents */}
+                    <div className="mt-3 space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="eyebrow">
+                          Documents ({product.documents?.length ?? 0})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setDocTargetProduct(product)}
+                          className="inline-flex cursor-pointer items-center gap-1 text-[10px] font-semibold uppercase tracking-[0.1em] text-gold-dark hover:text-ink"
+                        >
+                          <Plus className="h-3 w-3" />
+                          Attach
+                        </button>
+                      </div>
+                      {product.documents && product.documents.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {product.documents.map((doc) => (
+                            <span
+                              key={doc.id}
+                              className="inline-flex items-center gap-1 rounded-sm border border-line bg-parchment/70 px-2 py-0.5 text-[11px] text-ink-soft"
+                            >
+                              <a
+                                href={getProductDocumentDownloadUrl(doc.id)}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 hover:text-gold-dark hover:underline truncate max-w-[160px]"
+                                title={`${doc.title} (${doc.document_type_display})`}
+                              >
+                                <Paperclip className="h-3 w-3 shrink-0 text-gold-dark" />
+                                <span className="truncate">{doc.title}</span>
+                              </a>
+                              <button
+                                type="button"
+                                aria-label={`Delete ${doc.title}`}
+                                onClick={() => handleDeleteDoc(doc.id)}
+                                className="cursor-pointer text-muted hover:text-burgundy ml-0.5"
+                              >
+                                <Trash2 className="h-2.5 w-2.5" />
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
 
                     {/* Expandable Requirement Checklist */}
                     <button
@@ -639,7 +980,7 @@ export function SelectProductWorkbench({
                             sourceProduct.manufacturer_name || "—",
                           ],
                           ["Origin", sourceProduct.country_of_origin || "—"],
-                          ["Price", formatPrice(sourceProduct)],
+                          ["Price", formatPrice(sourceProduct, currencyMode)],
                         ].map(([k, v]) => (
                           <div key={k} className="flex justify-between gap-3">
                             <dt className="text-muted">{k}</dt>
@@ -703,13 +1044,64 @@ export function SelectProductWorkbench({
                                 {product.contact_name || "—"}
                               </dd>
                             </div>
-                            <div className="flex justify-between gap-2">
-                              <dt className="text-muted">Price</dt>
-                              <dd className="font-semibold text-ink">
-                                {formatPrice(product)}
+                            <div className="pt-1 border-t border-line/60">
+                              <dt className="text-muted">Unit Price</dt>
+                              <dd className="mt-0.5 font-semibold text-ink">
+                                {formatPrice(product, currencyMode)}
                               </dd>
                             </div>
                           </dl>
+
+                          {/* Attached General Documents (Desktop Card) */}
+                          <div className="mt-3 pt-2.5 border-t border-line/60 space-y-1.5">
+                            <div className="flex items-center justify-between">
+                              <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
+                                Docs ({product.documents?.length ?? 0})
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setDocTargetProduct(product)}
+                                className="inline-flex cursor-pointer items-center gap-0.5 text-[10px] font-semibold uppercase tracking-[0.1em] text-gold-dark hover:text-ink"
+                              >
+                                <Plus className="h-2.5 w-2.5" />
+                                Attach
+                              </button>
+                            </div>
+                            {product.documents &&
+                              product.documents.length > 0 && (
+                                <div className="space-y-1">
+                                  {product.documents.map((doc) => (
+                                    <div
+                                      key={doc.id}
+                                      className="flex items-center justify-between gap-1 rounded-sm border border-line bg-parchment/60 px-2 py-1 text-[11px]"
+                                    >
+                                      <a
+                                        href={getProductDocumentDownloadUrl(
+                                          doc.id
+                                        )}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        title={`${doc.title} (${doc.document_type_display})`}
+                                        className="inline-flex items-center gap-1 text-ink-soft hover:text-gold-dark hover:underline min-w-0"
+                                      >
+                                        <Paperclip className="h-2.5 w-2.5 shrink-0 text-gold-dark" />
+                                        <span className="truncate">
+                                          {doc.title}
+                                        </span>
+                                      </a>
+                                      <button
+                                        type="button"
+                                        aria-label={`Delete ${doc.title}`}
+                                        onClick={() => handleDeleteDoc(doc.id)}
+                                        className="cursor-pointer text-muted hover:text-burgundy shrink-0"
+                                      >
+                                        <Trash2 className="h-2.5 w-2.5" />
+                                      </button>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                          </div>
 
                           <div className="mt-5 flex gap-2">
                             {!isSource && !isSelected && (

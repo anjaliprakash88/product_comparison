@@ -10,6 +10,8 @@ import type {
   Product,
   ProductCategory,
   ProductClassification,
+  ProductDocumentItem,
+  ProductDocumentType,
   SaveComparisonResponse,
   SavedComparisonRecord,
   Supplier,
@@ -223,6 +225,9 @@ export function fetchProducts(options: {
   brandId?: number | null;
   country?: string;
   search?: string;
+  minPrice?: string;
+  maxPrice?: string;
+  priceCurrency?: "USD" | "AED";
   page?: number;
   pageSize?: number;
 }): Promise<PaginatedResponse<Product>> {
@@ -233,6 +238,9 @@ export function fetchProducts(options: {
   if (options.brandId) params.set("brand_id", String(options.brandId));
   if (options.country?.trim()) params.set("country", options.country.trim());
   if (options.search?.trim()) params.set("search", options.search.trim());
+  if (options.minPrice?.trim()) params.set("min_price", options.minPrice.trim());
+  if (options.maxPrice?.trim()) params.set("max_price", options.maxPrice.trim());
+  if (options.priceCurrency) params.set("price_currency", options.priceCurrency);
   params.set("page", String(options.page || 1));
   params.set("page_size", String(options.pageSize || 20));
   return requestJson<PaginatedResponse<Product>>(
@@ -245,6 +253,53 @@ export function createProduct(payload: CreateProductPayload): Promise<Product> {
     method: "POST",
     body: JSON.stringify(payload),
   });
+}
+
+// Product General Documents (Multipart Upload, Delete, Download URL)
+export async function uploadProductDocument(payload: {
+  productId: number;
+  title: string;
+  documentType: ProductDocumentType;
+  file: File;
+}): Promise<ProductDocumentItem> {
+  const formData = new FormData();
+  formData.append("product", String(payload.productId));
+  formData.append("title", payload.title);
+  formData.append("document_type", payload.documentType);
+  formData.append("file", payload.file);
+
+  const res = await fetch("/api/backend/products/documents", {
+    method: "POST",
+    body: formData,
+  });
+
+  if (!res.ok) {
+    let data: unknown = null;
+    try {
+      data = await res.json();
+    } catch {
+      // ignore
+    }
+    throw new ApiError(
+      extractErrorMessage(data, `Document upload failed (${res.status})`),
+      res.status
+    );
+  }
+
+  return (await res.json()) as ProductDocumentItem;
+}
+
+export async function deleteProductDocument(docId: number): Promise<void> {
+  const res = await fetch(`/api/backend/products/documents/${docId}`, {
+    method: "DELETE",
+  });
+  if (!res.ok && res.status !== 204) {
+    throw new ApiError(`Failed to delete document (${res.status})`, res.status);
+  }
+}
+
+export function getProductDocumentDownloadUrl(docId: number): string {
+  return `/api/backend/products/documents/${docId}/download`;
 }
 
 // Comparisons

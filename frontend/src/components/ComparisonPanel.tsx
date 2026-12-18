@@ -8,10 +8,22 @@ import {
   FileSpreadsheet,
   FileText,
   LayoutList,
+  Paperclip,
   Table,
 } from "lucide-react";
-import { ApiError, downloadComparisonReport, saveComparison } from "@/lib/api";
-import type { ComparisonMatrix, SaveComparisonResponse } from "@/types/api";
+import {
+  ApiError,
+  downloadComparisonReport,
+  getProductDocumentDownloadUrl,
+  saveComparison,
+} from "@/lib/api";
+import {
+  USD_TO_AED_RATE,
+  computePriceSpread,
+  formatAmount,
+  type CurrencyDisplayMode,
+} from "@/lib/currency";
+import type { ComparisonMatrix, ComparisonProductColumn, SaveComparisonResponse } from "@/types/api";
 
 interface ComparisonPanelProps {
   matrix: ComparisonMatrix | null;
@@ -44,6 +56,8 @@ export function ComparisonPanel({
   const [exportError, setExportError] = useState<string | null>(null);
   // On mobile (<md), allow toggling between vertical criterion cards and horizontal table
   const [mobileMode, setMobileMode] = useState<"cards" | "table">("cards");
+  const [currencyMode, setCurrencyMode] =
+    useState<CurrencyDisplayMode>("BOTH");
 
   const exportableId = savedResult?.comparison_id ?? activeSavedId;
 
@@ -164,6 +178,33 @@ export function ComparisonPanel({
 
   const { validation } = matrix;
 
+  const priceStats = computePriceSpread(
+    matrix.products.map((col) => ({
+      amount: col.unit_price_usd ?? null,
+      currency: "USD",
+    }))
+  );
+
+  function formatColumnPrice(col: ComparisonProductColumn): string {
+    if (!col.unit_price_usd || !col.unit_price_aed) return col.unit_price;
+    const usd = formatAmount(Number(col.unit_price_usd));
+    const aed = formatAmount(Number(col.unit_price_aed));
+    if (currencyMode === "USD") return `USD ${usd}`;
+    if (currencyMode === "AED") return `AED ${aed}`;
+    return `USD ${usd} (AED ${aed})`;
+  }
+
+  function renderCellValue(
+    criterion: string,
+    col: ComparisonProductColumn,
+    rawValue: string
+  ): string {
+    if (criterion === "Unit Price") {
+      return formatColumnPrice(col);
+    }
+    return rawValue;
+  }
+
   function cellTone(criterion: string, value: string) {
     const isMuted = value === "Not Provided" || value === "Not Applicable";
     const isStatus = criterion === "Validation Status";
@@ -187,7 +228,32 @@ export function ComparisonPanel({
           <h1 className="page-title mt-1.5 sm:mt-2">Comparison</h1>
         </div>
 
-        {exportableId ? (
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+          {/* Currency Switcher */}
+          <div className="inline-flex rounded-sm border border-line bg-paper p-0.5 self-start sm:self-auto">
+            {(
+              [
+                ["BOTH", "USD + AED"],
+                ["USD", "USD"],
+                ["AED", "AED"],
+              ] as [CurrencyDisplayMode, string][]
+            ).map(([mode, label]) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => setCurrencyMode(mode)}
+                className={`cursor-pointer rounded-sm px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] transition ${
+                  currencyMode === mode
+                    ? "bg-navy text-ivory"
+                    : "text-ink-soft hover:text-ink"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {exportableId ? (
           <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
             <span className="inline-flex items-center gap-1.5 text-xs text-forest">
               <CheckCircle2 className="h-4 w-4" />
@@ -238,7 +304,50 @@ export function ComparisonPanel({
             </form>
           )
         )}
+        </div>
       </div>
+
+      {/* Unit Price Range & Max - Min Difference Summary (USD <-> AED) */}
+      {priceStats && (
+        <div className="card grid grid-cols-1 divide-y divide-line bg-parchment/50 sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+          <div className="px-4 py-3.5 sm:px-5">
+            <p className="eyebrow">Minimum unit price</p>
+            <p className="mt-1 text-sm font-semibold text-forest">
+              USD {formatAmount(priceStats.minUsd)}
+            </p>
+            <p className="text-xs text-ink-soft">
+              AED {formatAmount(priceStats.minAed)}
+            </p>
+          </div>
+          <div className="px-4 py-3.5 sm:px-5">
+            <p className="eyebrow">Maximum unit price</p>
+            <p className="mt-1 text-sm font-semibold text-ink">
+              USD {formatAmount(priceStats.maxUsd)}
+            </p>
+            <p className="text-xs text-ink-soft">
+              AED {formatAmount(priceStats.maxAed)}
+            </p>
+          </div>
+          <div className="px-4 py-3.5 sm:px-5">
+            <p className="eyebrow !text-gold-dark">Max − Min difference</p>
+            <p className="mt-1 text-sm font-semibold text-gold-dark">
+              USD {formatAmount(priceStats.spreadUsd)}
+            </p>
+            <p className="text-xs text-ink-soft">
+              AED {formatAmount(priceStats.spreadAed)}
+            </p>
+          </div>
+          <div className="px-4 py-3.5 sm:px-5">
+            <p className="eyebrow">Conversion rate</p>
+            <p className="mt-1 font-serif text-sm text-ink">
+              1 USD = {USD_TO_AED_RATE} AED
+            </p>
+            <p className="text-xs text-muted">
+              Standardized USD ↔ AED comparison
+            </p>
+          </div>
+        </div>
+      )}
 
       {(saveError || exportError) && (
         <div className="flex items-start gap-2 rounded-sm border border-burgundy/30 bg-burgundy-soft p-3 text-sm text-burgundy">
@@ -331,8 +440,8 @@ export function ComparisonPanel({
                   {col.brand} · {col.country}
                 </p>
               </div>
-              <span className="shrink-0 text-xs font-semibold text-gold-dark">
-                {col.unit_price}
+              <span className="shrink-0 text-right text-xs font-semibold text-gold-dark">
+                {formatColumnPrice(col)}
               </span>
             </div>
           ))}
@@ -348,8 +457,9 @@ export function ComparisonPanel({
             </div>
             <div className="divide-y divide-line">
               {matrix.products.map((col) => {
-                const value =
+                const rawVal =
                   row.values[String(col.product_id)] ?? "Not Provided";
+                const value = renderCellValue(row.criterion, col, rawVal);
                 return (
                   <div
                     key={col.product_id}
@@ -361,7 +471,26 @@ export function ComparisonPanel({
                     <span
                       className={`text-right ${cellTone(row.criterion, value)}`}
                     >
-                      {value}
+                      {row.criterion === "Documents" &&
+                      col.document_items &&
+                      col.document_items.length > 0 ? (
+                        <span className="inline-flex flex-wrap justify-end gap-1.5">
+                          {col.document_items.map((doc) => (
+                            <a
+                              key={doc.id}
+                              href={getProductDocumentDownloadUrl(doc.id)}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 rounded-sm border border-line bg-parchment px-2 py-0.5 text-[11px] font-normal not-italic text-ink hover:border-gold hover:text-gold-dark"
+                            >
+                              <Paperclip className="h-2.5 w-2.5 text-gold-dark" />
+                              {doc.title}
+                            </a>
+                          ))}
+                        </span>
+                      ) : (
+                        value
+                      )}
                     </span>
                   </div>
                 );
@@ -397,7 +526,7 @@ export function ComparisonPanel({
                       {col.brand} · {col.country}
                     </p>
                     <p className="mt-2.5 text-xs sm:text-sm font-semibold text-gold-dark">
-                      {col.unit_price}
+                      {formatColumnPrice(col)}
                     </p>
                   </th>
                 ))}
@@ -413,8 +542,9 @@ export function ComparisonPanel({
                     {row.criterion}
                   </td>
                   {matrix.products.map((col) => {
-                    const value =
+                    const rawVal =
                       row.values[String(col.product_id)] ?? "Not Provided";
+                    const value = renderCellValue(row.criterion, col, rawVal);
                     return (
                       <td
                         key={col.product_id}
@@ -423,7 +553,27 @@ export function ComparisonPanel({
                           value
                         )}`}
                       >
-                        {value}
+                        {row.criterion === "Documents" &&
+                        col.document_items &&
+                        col.document_items.length > 0 ? (
+                          <div className="flex flex-wrap gap-1.5">
+                            {col.document_items.map((doc) => (
+                              <a
+                                key={doc.id}
+                                href={getProductDocumentDownloadUrl(doc.id)}
+                                target="_blank"
+                                rel="noreferrer"
+                                title={doc.document_type_display}
+                                className="inline-flex items-center gap-1 rounded-sm border border-line bg-parchment px-2 py-0.5 text-xs font-normal not-italic text-ink hover:border-gold hover:text-gold-dark"
+                              >
+                                <Paperclip className="h-3 w-3 text-gold-dark" />
+                                {doc.title}
+                              </a>
+                            ))}
+                          </div>
+                        ) : (
+                          value
+                        )}
                       </td>
                     );
                   })}

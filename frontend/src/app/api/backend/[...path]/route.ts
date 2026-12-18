@@ -35,9 +35,17 @@ async function proxyRequest(
     headers["Accept"] = accept;
   }
 
-  let body: string | undefined;
-  if (request.method !== "GET" && request.method !== "HEAD") {
-    body = await request.text();
+  // Forward raw binary ArrayBuffer so multipart/form-data file uploads remain byte-exact
+  let body: ArrayBuffer | undefined;
+  if (
+    request.method !== "GET" &&
+    request.method !== "HEAD" &&
+    request.method !== "DELETE"
+  ) {
+    const raw = await request.arrayBuffer();
+    if (raw.byteLength > 0) {
+      body = raw;
+    }
   }
 
   try {
@@ -47,6 +55,10 @@ async function proxyRequest(
       body,
       cache: "no-store",
     });
+
+    if (upstream.status === 204) {
+      return new NextResponse(null, { status: 204 });
+    }
 
     const responseHeaders = new Headers();
     const upstreamContentType = upstream.headers.get("content-type");
@@ -87,3 +99,9 @@ export async function POST(
   return proxyRequest(request, context);
 }
 
+export async function DELETE(
+  request: NextRequest,
+  context: { params: Promise<{ path: string[] }> }
+) {
+  return proxyRequest(request, context);
+}

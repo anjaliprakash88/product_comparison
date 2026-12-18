@@ -4,7 +4,14 @@ from django.utils import timezone
 
 from accreditations.models import ApprovalRequirement
 from accreditations.services import summarize_product_certificates
-from common.utils import display_or_default
+from common.utils import (
+    USD_TO_AED_RATE,
+    convert_price,
+    display_or_default,
+    format_min_max_range,
+    format_price_with_aed,
+    quantize_money,
+)
 from comparisons.models import ComparisonItem, ProductComparison
 from products.models import Product
 
@@ -54,6 +61,7 @@ def validate_products_for_comparison(product_ids):
             "attribute_values__attribute",
             "category__category_attributes",
             "certificates__approval_requirement",
+            "documents",
         )
         .filter(id__in=unique_ids)
     )
@@ -144,16 +152,42 @@ def build_comparison_matrix(products):
         else:
             compliance_status = "Compliant"
 
-        price_display = (
-            f"{product.currency} {product.unit_price}"
-            if product.unit_price is not None
-            else "Not Provided"
+        price_display = format_price_with_aed(product.unit_price, product.currency)
+        curr_upper = (product.currency or "USD").upper()
+        unit_price_usd = (
+            str(convert_price(product.unit_price, curr_upper, "USD"))
+            if product.unit_price is not None and curr_upper in ("USD", "AED")
+            else None
+        )
+        unit_price_aed = (
+            str(convert_price(product.unit_price, curr_upper, "AED"))
+            if product.unit_price is not None and curr_upper in ("USD", "AED")
+            else None
         )
         delivery_display = (
             f"{product.delivery_days} days"
             if product.delivery_days is not None
             else "Not Provided"
         )
+
+        product_docs = list(product.documents.all())
+        documents_summary = (
+            ", ".join(
+                f"{d.title} ({d.get_document_type_display()})"
+                for d in product_docs
+            )
+            if product_docs
+            else "Not Provided"
+        )
+        documents_items = [
+            {
+                "id": d.id,
+                "title": d.title,
+                "document_type": d.document_type,
+                "document_type_display": d.get_document_type_display(),
+            }
+            for d in product_docs
+        ]
 
         product_spec_maps[product.id] = spec_map
         columns.append(
@@ -177,8 +211,12 @@ def build_comparison_matrix(products):
                 "country": _format_comparison_cell(product.country_of_origin),
                 "point_of_contact": _format_point_of_contact(product),
                 "certificates": summarize_product_certificates(product),
+                "documents": documents_summary,
+                "document_items": documents_items,
                 "compliance_status": compliance_status,
                 "unit_price": price_display,
+                "unit_price_usd": unit_price_usd,
+                "unit_price_aed": unit_price_aed,
                 "delivery": delivery_display,
                 "warranty": _format_comparison_cell(product.warranty_period),
             }
@@ -234,6 +272,10 @@ def build_comparison_matrix(products):
                 "values": {col["product_id"]: col["certificates"] for col in columns},
             },
             {
+                "criterion": "Documents",
+                "values": {col["product_id"]: col["documents"] for col in columns},
+            },
+            {
                 "criterion": "Validation Status",
                 "values": {
                     col["product_id"]: col["compliance_status"] for col in columns
@@ -254,6 +296,43 @@ def build_comparison_matrix(products):
         ]
     )
 
+    usd_prices = []
+    for p in products:
+        if p.unit_price is not None:
+            c = (p.currency or "USD").upper()
+            if c in ("USD", "AED"):
+                usd_prices.append(convert_price(p.unit_price, c, "USD"))
+
+    range_info = format_min_max_range(usd_prices, "USD")
+    if usd_prices:
+        min_usd = min(usd_prices)
+        max_usd = max(usd_prices)
+        diff_usd = quantize_money(max_usd - min_usd)
+        min_aed = convert_price(min_usd, "USD", "AED")
+        max_aed = convert_price(max_usd, "USD", "AED")
+        diff_aed = quantize_money(max_aed - min_aed)
+        price_summary = {
+            **range_info,
+            "min_usd": str(quantize_money(min_usd)),
+            "max_usd": str(quantize_money(max_usd)),
+            "spread_usd": str(diff_usd),
+            "min_aed": str(min_aed),
+            "max_aed": str(max_aed),
+            "spread_aed": str(diff_aed),
+            "usd_to_aed_rate": str(USD_TO_AED_RATE),
+        }
+    else:
+        price_summary = {
+            **range_info,
+            "min_usd": None,
+            "max_usd": None,
+            "spread_usd": None,
+            "min_aed": None,
+            "max_aed": None,
+            "spread_aed": None,
+            "usd_to_aed_rate": str(USD_TO_AED_RATE),
+        }
+
     validation = {
         "is_valid": len(validation_issues) == 0,
         "same_category": True,
@@ -262,7 +341,12 @@ def build_comparison_matrix(products):
         "issues": validation_issues,
     }
 
-    return {"products": columns, "rows": rows, "validation": validation}
+    return {
+        "products": columns,
+        "rows": rows,
+        "validation": validation,
+        "price_summary": price_summary,
+    }
 
 
 # =======================================================================

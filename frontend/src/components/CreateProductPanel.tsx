@@ -1,7 +1,16 @@
 "use client";
 
-import { FormEvent, ReactNode, useEffect, useState } from "react";
-import { AlertCircle, CheckCircle2, Plus, Trash2 } from "lucide-react";
+import { FormEvent, ReactNode, useEffect, useRef, useState } from "react";
+import {
+  AlertCircle,
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  FileText,
+  Paperclip,
+  Plus,
+  Trash2,
+} from "lucide-react";
 import {
   ApiError,
   createBrand,
@@ -11,7 +20,9 @@ import {
   createSupplier,
   fetchApprovalRequirements,
   fetchCategoryAttributes,
+  uploadProductDocument,
 } from "@/lib/api";
+import { USD_TO_AED_RATE, formatAmount, toUsdAndAed } from "@/lib/currency";
 import type {
   ApprovalRequirement,
   Brand,
@@ -21,6 +32,7 @@ import type {
   ProductCategory,
   ProductClassification,
   ProductCertificateItem,
+  ProductDocumentType,
   Supplier,
 } from "@/types/api";
 
@@ -43,6 +55,28 @@ interface CustomCertificateDraft {
   certificate_name: string;
   certificate_number: string;
   issued_by: string;
+}
+
+interface GeneralDocumentDraft {
+  id: string;
+  title: string;
+  document_type: ProductDocumentType;
+  file: File;
+}
+
+const DOCUMENT_TYPE_OPTIONS: { value: ProductDocumentType; label: string }[] = [
+  { value: "datasheet", label: "Technical Datasheet" },
+  { value: "drawing", label: "Technical Drawing" },
+  { value: "brochure", label: "Catalog / Brochure" },
+  { value: "manual", label: "User / Installation Manual" },
+  { value: "sds", label: "Safety Data Sheet (SDS)" },
+  { value: "other", label: "Other Document" },
+];
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 function Section({
@@ -128,6 +162,9 @@ export function CreateProductPanel({
   // Specifications & inline attribute creator
   const [attributes, setAttributes] = useState<CategoryAttribute[]>([]);
   const [specValues, setSpecValues] = useState<Record<number, string>>({});
+  const [specMultiValues, setSpecMultiValues] = useState<
+    Record<number, string[]>
+  >({});
   const [newAttrName, setNewAttrName] = useState("");
   const [newAttrUnit, setNewAttrUnit] = useState("");
   const [addingAttr, setAddingAttr] = useState(false);
@@ -139,6 +176,13 @@ export function CreateProductPanel({
   const [customCertName, setCustomCertName] = useState("");
   const [customCertNo, setCustomCertNo] = useState("");
   const [customCertIssuer, setCustomCertIssuer] = useState("");
+
+  // General Documents (Datasheet, Drawing, Brochure, Manual, SDS)
+  const [stagedDocs, setStagedDocs] = useState<GeneralDocumentDraft[]>([]);
+  const [docTitle, setDocTitle] = useState("");
+  const [docType, setDocType] = useState<ProductDocumentType>("datasheet");
+  const [docFile, setDocFile] = useState<File | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Brand, manufacturer, distributor, contact
   const [brandId, setBrandId] = useState("");
@@ -160,6 +204,23 @@ export function CreateProductPanel({
 
   const effectiveCategoryId =
     categoryId || (defaultCategory?.id ? String(defaultCategory.id) : "");
+
+  const selectedCategoryObj = categories.find(
+    (c) => String(c.id) === String(effectiveCategoryId)
+  );
+  const isChemicalCategory =
+    selectedCategoryObj?.code?.toUpperCase() === "CHEM" ||
+    selectedCategoryObj?.name?.toLowerCase().includes("chemical");
+
+  function toggleMultiSelectOption(attrId: number, option: string) {
+    setSpecMultiValues((prev) => {
+      const current = prev[attrId] || [];
+      const next = current.includes(option)
+        ? current.filter((item) => item !== option)
+        : [...current, option];
+      return { ...prev, [attrId]: next };
+    });
+  }
 
   useEffect(() => {
     if (!effectiveCategoryId) return;
@@ -241,6 +302,29 @@ export function CreateProductPanel({
     setCustomCerts((prev) => prev.filter((c) => c.id !== id));
   }
 
+  function handleStageDocument() {
+    if (!docFile) return;
+    const fallbackTitle = docFile.name.replace(/\.[^/.]+$/, "");
+    setStagedDocs((prev) => [
+      ...prev,
+      {
+        id: `${Date.now()}-${Math.random()}`,
+        title: docTitle.trim() || fallbackTitle || docFile.name,
+        document_type: docType,
+        file: docFile,
+      },
+    ]);
+    setDocTitle("");
+    setDocFile(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
+  }
+
+  function handleRemoveStagedDocument(id: string) {
+    setStagedDocs((prev) => prev.filter((d) => d.id !== id));
+  }
+
   async function handleQuickAddBrand() {
     if (!newBrandName.trim()) return;
     try {
@@ -307,11 +391,34 @@ export function CreateProductPanel({
 
     try {
       const specs = attributes
-        .map((attr) => ({
-          attribute: attr.id,
-          value_text: (specValues[attr.id] || "").trim(),
-        }))
+        .map((attr) => {
+          if (attr.data_type === "multiselect") {
+            const chosen = specMultiValues[attr.id] || [];
+            return {
+              attribute: attr.id,
+              value_text: chosen.join(", "),
+              value_json: chosen.length > 0 ? chosen : null,
+            };
+          }
+          return {
+            attribute: attr.id,
+            value_text: (specValues[attr.id] || "").trim(),
+          };
+        })
         .filter((s) => s.value_text !== "");
+
+      // Validate required multiselect fields (e.g. GHS Hazard Pictograms)
+      for (const attr of attributes) {
+        if (
+          attr.is_required &&
+          attr.data_type === "multiselect" &&
+          (specMultiValues[attr.id] || []).length === 0
+        ) {
+          setError(`Please select at least one option for ${attr.name}.`);
+          setSubmitting(false);
+          return;
+        }
+      }
 
       const reqCerts: ProductCertificateItem[] = requirements
         .filter((req) => selectedCerts[req.id]?.enabled)
@@ -363,17 +470,47 @@ export function CreateProductPanel({
         certificates: [...reqCerts, ...extraCerts],
       });
 
+      // Upload any staged general documents (including any file picked but not yet clicked "+")
+      const docsToUpload = [...stagedDocs];
+      if (docFile) {
+        const fallbackTitle = docFile.name.replace(/\.[^/.]+$/, "");
+        docsToUpload.push({
+          id: "pending-file",
+          title: docTitle.trim() || fallbackTitle || docFile.name,
+          document_type: docType,
+          file: docFile,
+        });
+      }
+
+      let uploadedCount = 0;
+      for (const draft of docsToUpload) {
+        await uploadProductDocument({
+          productId: created.id,
+          title: draft.title,
+          documentType: draft.document_type,
+          file: draft.file,
+        });
+        uploadedCount += 1;
+      }
+
       setSuccessMsg(
-        `${created.sku} — ${created.name} created (${created.specifications.length} specs, ${created.certificates.length} certificates).`
+        `${created.sku} — ${created.name} created (${created.specifications.length} specs, ${created.certificates.length} certificates, ${uploadedCount} document${uploadedCount === 1 ? "" : "s"}).`
       );
       setName("");
       setSku("");
       setDescription("");
       setSpecValues({});
+      setSpecMultiValues({});
       setCustomCerts([]);
       setCustomCertName("");
       setCustomCertNo("");
       setCustomCertIssuer("");
+      setStagedDocs([]);
+      setDocTitle("");
+      setDocFile(null);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
       onProductCreated(created);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
@@ -432,8 +569,22 @@ export function CreateProductPanel({
               required
               value={effectiveCategoryId}
               onChange={(e) => {
-                setCategoryId(e.target.value);
+                const nextId = e.target.value;
+                setCategoryId(nextId);
                 setSpecValues({});
+                setSpecMultiValues({});
+                const pickedCat = categories.find(
+                  (c) => String(c.id) === nextId
+                );
+                if (
+                  pickedCat &&
+                  (pickedCat.code.toUpperCase() === "CHEM" ||
+                    pickedCat.name.toLowerCase().includes("chemical"))
+                ) {
+                  setDocType("sds");
+                } else {
+                  setDocType("datasheet");
+                }
               }}
               className="input"
             >
@@ -497,18 +648,43 @@ export function CreateProductPanel({
               <input
                 type="number"
                 step="0.01"
+                min={0}
                 value={unitPrice}
                 onChange={(e) => setUnitPrice(e.target.value)}
                 placeholder="0.00"
                 className="input"
               />
-              <input
-                type="text"
+              <select
+                aria-label="Unit price currency"
                 value={currency}
-                onChange={(e) => setCurrency(e.target.value.toUpperCase())}
-                className="input !w-20 text-center uppercase"
-              />
+                onChange={(e) => setCurrency(e.target.value)}
+                className="input !w-24 uppercase"
+              >
+                <option value="USD">USD</option>
+                <option value="AED">AED</option>
+              </select>
             </div>
+            {(() => {
+              const pair = toUsdAndAed(unitPrice, currency);
+              if (!pair) {
+                return (
+                  <p className="mt-1 text-[11px] text-muted">
+                    Rate: 1 USD = {USD_TO_AED_RATE} AED
+                  </p>
+                );
+              }
+              return (
+                <p className="mt-1 text-[11px] text-gold-dark">
+                  ≈{" "}
+                  {currency === "AED"
+                    ? `USD ${formatAmount(pair.usd)}`
+                    : `AED ${formatAmount(pair.aed)}`}{" "}
+                  <span className="text-muted">
+                    (1 USD = {USD_TO_AED_RATE} AED)
+                  </span>
+                </p>
+              );
+            })()}
           </div>
           <div>
             <label className="field-label">Delivery (days)</label>
@@ -541,13 +717,37 @@ export function CreateProductPanel({
         </div>
       </Section>
 
-      {/* II. Specifications */}
+      {/* II. Specifications (with GHS support for Chemical category) */}
       <Section
         numeral="II."
-        title="Technical specifications"
-        description="Fill in specification values for this category, or add a new specification field below."
+        title={
+          isChemicalCategory
+            ? "Technical & GHS classification"
+            : "Technical specifications"
+        }
+        description={
+          isChemicalCategory
+            ? "Configure Globally Harmonized System (GHS) signal words, hazard pictograms, UN/CAS numbers and chemical properties."
+            : "Fill in specification values for this category, or add a new specification field below."
+        }
       >
         <div className="space-y-6">
+          {isChemicalCategory && (
+            <div className="flex items-start gap-3 border-l-2 border-gold bg-gold-soft/70 px-4 py-3.5 text-xs text-ink">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-gold-dark" />
+              <div>
+                <p className="font-semibold text-gold-dark uppercase tracking-[0.1em] text-[11px]">
+                  GHS — Globally Harmonized System Active
+                </p>
+                <p className="mt-1 text-ink-soft leading-relaxed">
+                  Select the applicable UN GHS Signal Word, GHS01–GHS09 Hazard
+                  Pictograms, and Hazard Classification below, and attach the
+                  16-section Safety Data Sheet (SDS) in Section IV.
+                </p>
+              </div>
+            </div>
+          )}
+
           {attributes.length === 0 ? (
             <p className="text-sm italic text-muted">
               No specification fields configured yet — add your first field
@@ -555,28 +755,124 @@ export function CreateProductPanel({
             </p>
           ) : (
             <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-              {attributes.map((attr) => (
-                <div key={attr.id}>
-                  <label className="field-label">
-                    {attr.name}
-                    {attr.unit ? ` (${attr.unit})` : ""}
-                    {attr.is_required ? " *" : ""}
-                  </label>
-                  <input
-                    type="text"
-                    required={attr.is_required}
-                    value={specValues[attr.id] || ""}
-                    onChange={(e) =>
-                      setSpecValues((prev) => ({
-                        ...prev,
-                        [attr.id]: e.target.value,
-                      }))
-                    }
-                    placeholder={`Enter ${attr.name.toLowerCase()}`}
-                    className="input"
-                  />
-                </div>
-              ))}
+              {attributes.map((attr) => {
+                const isMulti = attr.data_type === "multiselect";
+                const isDropdown =
+                  attr.data_type === "dropdown" &&
+                  Array.isArray(attr.options) &&
+                  attr.options.length > 0;
+
+                if (isMulti && Array.isArray(attr.options) && attr.options.length > 0) {
+                  const chosen = specMultiValues[attr.id] || [];
+                  return (
+                    <div key={attr.id} className="sm:col-span-2">
+                      <label className="field-label">
+                        {attr.name}
+                        {attr.is_required ? " *" : ""}{" "}
+                        <span className="text-muted font-normal normal-case tracking-normal">
+                          ({chosen.length} selected)
+                        </span>
+                      </label>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                        {attr.options.map((opt) => {
+                          const active = chosen.includes(opt);
+                          const [codePart, labelPart] = opt.includes(" - ")
+                            ? opt.split(" - ")
+                            : [null, opt];
+                          return (
+                            <button
+                              key={opt}
+                              type="button"
+                              onClick={() =>
+                                toggleMultiSelectOption(attr.id, opt)
+                              }
+                              className={`flex cursor-pointer items-center justify-between gap-2 rounded-sm border px-3 py-2.5 text-left text-xs transition ${
+                                active
+                                  ? "border-gold bg-gold-soft/80 text-ink font-medium"
+                                  : "border-line bg-paper text-ink-soft hover:border-line-strong"
+                              }`}
+                            >
+                              <span className="min-w-0 truncate">
+                                {codePart ? (
+                                  <>
+                                    <span className="font-mono text-[11px] font-semibold text-burgundy mr-1.5">
+                                      {codePart}
+                                    </span>
+                                    <span>{labelPart}</span>
+                                  </>
+                                ) : (
+                                  opt
+                                )}
+                              </span>
+                              {active && (
+                                <Check
+                                  className="h-3.5 w-3.5 shrink-0 text-gold-dark"
+                                  strokeWidth={2.5}
+                                />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                }
+
+                if (isDropdown) {
+                  return (
+                    <div key={attr.id}>
+                      <label className="field-label">
+                        {attr.name}
+                        {attr.unit ? ` (${attr.unit})` : ""}
+                        {attr.is_required ? " *" : ""}
+                      </label>
+                      <select
+                        required={attr.is_required}
+                        value={specValues[attr.id] || ""}
+                        onChange={(e) =>
+                          setSpecValues((prev) => ({
+                            ...prev,
+                            [attr.id]: e.target.value,
+                          }))
+                        }
+                        className="input"
+                      >
+                        <option value="">
+                          Select {attr.name.toLowerCase()}
+                        </option>
+                        {attr.options.map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div key={attr.id}>
+                    <label className="field-label">
+                      {attr.name}
+                      {attr.unit ? ` (${attr.unit})` : ""}
+                      {attr.is_required ? " *" : ""}
+                    </label>
+                    <input
+                      type="text"
+                      required={attr.is_required}
+                      value={specValues[attr.id] || ""}
+                      onChange={(e) =>
+                        setSpecValues((prev) => ({
+                          ...prev,
+                          [attr.id]: e.target.value,
+                        }))
+                      }
+                      placeholder={`Enter ${attr.name.toLowerCase()}`}
+                      className="input"
+                    />
+                  </div>
+                );
+              })}
             </div>
           )}
 
@@ -747,9 +1043,113 @@ export function CreateProductPanel({
         </div>
       </Section>
 
-      {/* IV. Brand & Suppliers */}
+      {/* IV. General Documents */}
       <Section
         numeral="IV."
+        title="General documents"
+        description="Attach product datasheets, technical drawings, brochures, manuals or safety data sheets (PDF, image, DOCX, etc.)."
+      >
+        <div className="space-y-5">
+          {stagedDocs.length > 0 && (
+            <div className="divide-y divide-line rounded-sm border border-line bg-paper">
+              {stagedDocs.map((doc) => {
+                const typeLabel =
+                  DOCUMENT_TYPE_OPTIONS.find(
+                    (o) => o.value === doc.document_type
+                  )?.label || doc.document_type;
+                return (
+                  <div
+                    key={doc.id}
+                    className="flex items-center justify-between gap-3 px-4 py-3 text-xs"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <FileText className="h-4 w-4 shrink-0 text-gold-dark" />
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-ink truncate">
+                            {doc.title}
+                          </span>
+                          <span className="tag">{typeLabel}</span>
+                        </div>
+                        <p className="text-[11px] text-muted truncate mt-0.5">
+                          {doc.file.name} · {formatFileSize(doc.file.size)}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveStagedDocument(doc.id)}
+                      className="cursor-pointer p-1 text-muted hover:text-burgundy"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="rounded-sm border border-line bg-parchment/50 p-4 space-y-3">
+            <p className="eyebrow">Attach product document</p>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+              <select
+                value={docType}
+                onChange={(e) =>
+                  setDocType(e.target.value as ProductDocumentType)
+                }
+                className="input !py-1.5 !text-xs"
+              >
+                {DOCUMENT_TYPE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+
+              <input
+                type="text"
+                value={docTitle}
+                onChange={(e) => setDocTitle(e.target.value)}
+                placeholder="Document title (auto from file if blank)"
+                className="input !py-1.5 !text-xs"
+              />
+
+              <label className="btn-outline !py-1.5 justify-start overflow-hidden">
+                <Paperclip className="h-3.5 w-3.5 shrink-0 text-gold-dark" />
+                <span className="truncate normal-case tracking-normal font-normal text-xs">
+                  {docFile ? docFile.name : "Choose file…"}
+                </span>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  onChange={(e) => {
+                    const picked = e.target.files?.[0] ?? null;
+                    setDocFile(picked);
+                    if (picked && !docTitle.trim()) {
+                      setDocTitle(picked.name.replace(/\.[^/.]+$/, ""));
+                    }
+                  }}
+                  className="sr-only"
+                />
+              </label>
+
+              <button
+                type="button"
+                disabled={!docFile}
+                onClick={handleStageDocument}
+                className="btn-outline !py-1.5"
+              >
+                <Plus className="h-3 w-3" />
+                Add document
+              </button>
+            </div>
+          </div>
+        </div>
+      </Section>
+
+      {/* V. Brand & Suppliers */}
+      <Section
+        numeral="V."
         title="Brand & suppliers"
         description="Link the brand, manufacturer, distributor and point of contact. Add new entries inline."
       >

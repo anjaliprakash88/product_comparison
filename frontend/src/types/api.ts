@@ -108,6 +108,25 @@ export interface ProductCertificateItem {
   expiry_date?: string | null;
 }
 
+export type ProductDocumentType =
+  | "datasheet"
+  | "drawing"
+  | "brochure"
+  | "manual"
+  | "sds"
+  | "other";
+
+export interface ProductDocumentItem {
+  id: number;
+  product: number;
+  title: string;
+  document_type: ProductDocumentType;
+  document_type_display: string;
+  file: string;
+  filename: string;
+  uploaded_at: string;
+}
+
 export interface Product {
   id: number;
   category: number;
@@ -131,12 +150,17 @@ export interface Product {
   description: string;
   unit_price: string | null;
   currency: string;
+  unit_price_usd?: string | null;
+  unit_price_aed?: string | null;
+  unit_price_display?: string;
+  usd_to_aed_rate?: string;
   delivery_days: number | null;
   warranty_period: string;
   is_exclusive: boolean;
   status: "draft" | "active" | "inactive";
   specifications: ProductSpecificationItem[];
   certificates: ProductCertificateItem[];
+  documents: ProductDocumentItem[];
 }
 
 export interface CreateProductPayload {
@@ -156,7 +180,11 @@ export interface CreateProductPayload {
   warranty_period?: string;
   is_exclusive?: boolean;
   status?: "draft" | "active" | "inactive";
-  specifications?: { attribute: number; value_text: string }[];
+  specifications?: {
+    attribute: number;
+    value_text: string;
+    value_json?: unknown;
+  }[];
   certificates?: ProductCertificateItem[];
 }
 
@@ -172,10 +200,33 @@ export interface ComparisonProductColumn {
   country: string;
   point_of_contact: string;
   certificates: string;
+  documents?: string;
+  document_items?: {
+    id: number;
+    title: string;
+    document_type: ProductDocumentType;
+    document_type_display: string;
+  }[];
   compliance_status: string;
   unit_price: string;
+  unit_price_usd?: string | null;
+  unit_price_aed?: string | null;
   delivery: string;
   warranty: string;
+}
+
+export interface ComparisonPriceSummary {
+  min: string | null;
+  max: string | null;
+  currency: string;
+  display: string;
+  min_usd: string | null;
+  max_usd: string | null;
+  spread_usd: string | null;
+  min_aed: string | null;
+  max_aed: string | null;
+  spread_aed: string | null;
+  usd_to_aed_rate: string;
 }
 
 export interface ComparisonRow {
@@ -195,6 +246,7 @@ export interface ComparisonMatrix {
   products: ComparisonProductColumn[];
   rows: ComparisonRow[];
   validation: ComparisonValidation;
+  price_summary?: ComparisonPriceSummary;
 }
 
 export interface SaveComparisonResponse {

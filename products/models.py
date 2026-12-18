@@ -80,3 +80,32 @@ class Product(models.Model):
 
     def __str__(self):
         return f"{self.sku} - {self.name}"
+
+
+# =======================================================================
+# Product General Document Model (Datasheet / Drawing / Brochure / SDS)
+# =======================================================================
+class ProductDocument(models.Model):
+    class DocumentType(models.TextChoices):
+        DATASHEET = "datasheet", "Technical Datasheet"
+        DRAWING   = "drawing", "Technical Drawing"
+        BROCHURE  = "brochure", "Catalog / Brochure"
+        MANUAL    = "manual", "User / Installation Manual"
+        SDS       = "sds", "Safety Data Sheet (SDS)"
+        OTHER     = "other", "Other Document"
+
+    product       = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="documents")
+    title         = models.CharField(max_length=200)
+    document_type = models.CharField(
+        max_length=30,
+        choices=DocumentType.choices,
+        default=DocumentType.DATASHEET,
+    )
+    file          = models.FileField(upload_to="product_documents/")
+    uploaded_at   = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-uploaded_at", "-id"]
+
+    def __str__(self):
+        return f"{self.product.sku} - {self.title} ({self.get_document_type_display()})"
