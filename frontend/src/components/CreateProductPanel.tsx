@@ -1,10 +1,11 @@
 "use client";
 
 import { FormEvent, ReactNode, useEffect, useState } from "react";
-import { AlertCircle, CheckCircle2, Plus } from "lucide-react";
+import { AlertCircle, CheckCircle2, Plus, Trash2 } from "lucide-react";
 import {
   ApiError,
   createBrand,
+  createCategoryAttribute,
   createContact,
   createProduct,
   createSupplier,
@@ -19,6 +20,7 @@ import type {
   Product,
   ProductCategory,
   ProductClassification,
+  ProductCertificateItem,
   Supplier,
 } from "@/types/api";
 
@@ -35,6 +37,13 @@ interface CreateProductPanelProps {
 }
 
 type CertState = Record<number, { enabled: boolean; certNumber: string }>;
+
+interface CustomCertificateDraft {
+  id: string;
+  certificate_name: string;
+  certificate_number: string;
+  issued_by: string;
+}
 
 function Section({
   numeral,
@@ -97,9 +106,12 @@ export function CreateProductPanel({
   onProductCreated,
   onAuthExpired,
 }: CreateProductPanelProps) {
+  const defaultCategory =
+    categories.find((c) => c.code === "MECH") || categories[0];
+
   // Product master
   const [categoryId, setCategoryId] = useState(
-    categories[0]?.id ? String(categories[0].id) : ""
+    defaultCategory?.id ? String(defaultCategory.id) : ""
   );
   const [classificationId, setClassificationId] = useState(
     classifications[0]?.id ? String(classifications[0].id) : ""
@@ -113,11 +125,20 @@ export function CreateProductPanel({
   const [warrantyPeriod, setWarrantyPeriod] = useState("24 months");
   const [description, setDescription] = useState("");
 
-  // Specifications & certificates
+  // Specifications & inline attribute creator
   const [attributes, setAttributes] = useState<CategoryAttribute[]>([]);
   const [specValues, setSpecValues] = useState<Record<number, string>>({});
+  const [newAttrName, setNewAttrName] = useState("");
+  const [newAttrUnit, setNewAttrUnit] = useState("");
+  const [addingAttr, setAddingAttr] = useState(false);
+
+  // Certificates (pre-configured requirements + custom certificates)
   const [requirements, setRequirements] = useState<ApprovalRequirement[]>([]);
   const [selectedCerts, setSelectedCerts] = useState<CertState>({});
+  const [customCerts, setCustomCerts] = useState<CustomCertificateDraft[]>([]);
+  const [customCertName, setCustomCertName] = useState("");
+  const [customCertNo, setCustomCertNo] = useState("");
+  const [customCertIssuer, setCustomCertIssuer] = useState("");
 
   // Brand, manufacturer, distributor, contact
   const [brandId, setBrandId] = useState("");
@@ -137,14 +158,17 @@ export function CreateProductPanel({
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
+  const effectiveCategoryId =
+    categoryId || (defaultCategory?.id ? String(defaultCategory.id) : "");
+
   useEffect(() => {
-    if (!categoryId) return;
+    if (!effectiveCategoryId) return;
     let cancelled = false;
     async function loadCategoryConfig() {
       try {
         const [attrs, reqs] = await Promise.all([
-          fetchCategoryAttributes(Number(categoryId)),
-          fetchApprovalRequirements(Number(categoryId)),
+          fetchCategoryAttributes(Number(effectiveCategoryId)),
+          fetchApprovalRequirements(Number(effectiveCategoryId)),
         ]);
         if (cancelled) return;
         setAttributes(attrs);
@@ -162,7 +186,60 @@ export function CreateProductPanel({
     return () => {
       cancelled = true;
     };
-  }, [categoryId, onAuthExpired]);
+  }, [effectiveCategoryId, onAuthExpired]);
+
+  async function handleAddSpecificationField() {
+    if (!effectiveCategoryId || !newAttrName.trim()) return;
+    setAddingAttr(true);
+    setError(null);
+    try {
+      const code = newAttrName
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "_")
+        .replace(/^_|_$/g, "");
+      const created = await createCategoryAttribute(
+        Number(effectiveCategoryId),
+        {
+          name: newAttrName.trim(),
+          code: code || `attr_${Date.now()}`,
+          unit: newAttrUnit.trim(),
+          is_required: false,
+        }
+      );
+      setAttributes((prev) => [...prev, created]);
+      setNewAttrName("");
+      setNewAttrUnit("");
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Failed to add specification field."
+      );
+    } finally {
+      setAddingAttr(false);
+    }
+  }
+
+  function handleAddCustomCertificate() {
+    if (!customCertName.trim()) return;
+    setCustomCerts((prev) => [
+      ...prev,
+      {
+        id: `${Date.now()}-${Math.random()}`,
+        certificate_name: customCertName.trim(),
+        certificate_number: customCertNo.trim(),
+        issued_by: customCertIssuer.trim(),
+      },
+    ]);
+    setCustomCertName("");
+    setCustomCertNo("");
+    setCustomCertIssuer("");
+  }
+
+  function handleRemoveCustomCertificate(id: string) {
+    setCustomCerts((prev) => prev.filter((c) => c.id !== id));
+  }
 
   async function handleQuickAddBrand() {
     if (!newBrandName.trim()) return;
@@ -223,7 +300,7 @@ export function CreateProductPanel({
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!categoryId || !name.trim() || !sku.trim()) return;
+    if (!effectiveCategoryId || !name.trim() || !sku.trim()) return;
     setSubmitting(true);
     setError(null);
     setSuccessMsg(null);
@@ -236,7 +313,7 @@ export function CreateProductPanel({
         }))
         .filter((s) => s.value_text !== "");
 
-      const certs = requirements
+      const reqCerts: ProductCertificateItem[] = requirements
         .filter((req) => selectedCerts[req.id]?.enabled)
         .map((req) => ({
           approval_requirement: req.id,
@@ -247,8 +324,28 @@ export function CreateProductPanel({
           issued_by: req.authority_name,
         }));
 
+      // Also include any pending typed custom certificate if the user forgot to click "+"
+      const allCustomDrafts = [...customCerts];
+      if (customCertName.trim()) {
+        allCustomDrafts.push({
+          id: "pending",
+          certificate_name: customCertName.trim(),
+          certificate_number: customCertNo.trim(),
+          issued_by: customCertIssuer.trim(),
+        });
+      }
+
+      const extraCerts: ProductCertificateItem[] = allCustomDrafts.map((c) => ({
+        approval_requirement: null,
+        certificate_name: c.certificate_name,
+        certificate_number:
+          c.certificate_number ||
+          `${c.certificate_name.replace(/\s+/g, "")}-${sku.trim()}`,
+        issued_by: c.issued_by || "",
+      }));
+
       const created = await createProduct({
-        category: Number(categoryId),
+        category: Number(effectiveCategoryId),
         classification: classificationId ? Number(classificationId) : null,
         brand: brandId ? Number(brandId) : null,
         manufacturer: manufacturerId ? Number(manufacturerId) : null,
@@ -263,14 +360,20 @@ export function CreateProductPanel({
         delivery_days: deliveryDays.trim() ? Number(deliveryDays) : null,
         warranty_period: warrantyPeriod.trim(),
         specifications: specs,
-        certificates: certs,
+        certificates: [...reqCerts, ...extraCerts],
       });
 
-      setSuccessMsg(`${created.sku} — ${created.name} has been created.`);
+      setSuccessMsg(
+        `${created.sku} — ${created.name} created (${created.specifications.length} specs, ${created.certificates.length} certificates).`
+      );
       setName("");
       setSku("");
       setDescription("");
       setSpecValues({});
+      setCustomCerts([]);
+      setCustomCertName("");
+      setCustomCertNo("");
+      setCustomCertIssuer("");
       onProductCreated(created);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
@@ -294,7 +397,11 @@ export function CreateProductPanel({
             manufacturer, distributor and point of contact.
           </p>
         </div>
-        <button type="submit" disabled={submitting} className="btn-primary self-start lg:self-auto">
+        <button
+          type="submit"
+          disabled={submitting}
+          className="btn-primary self-start lg:self-auto"
+        >
           {submitting ? "Saving…" : "Save product"}
         </button>
       </div>
@@ -323,14 +430,17 @@ export function CreateProductPanel({
             <label className="field-label">Category *</label>
             <select
               required
-              value={categoryId}
-              onChange={(e) => setCategoryId(e.target.value)}
+              value={effectiveCategoryId}
+              onChange={(e) => {
+                setCategoryId(e.target.value);
+                setSpecValues({});
+              }}
               className="input"
             >
               <option value="">Select category</option>
               {categories.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {c.name}
+                  {c.name} ({c.code})
                 </option>
               ))}
             </select>
@@ -435,92 +545,206 @@ export function CreateProductPanel({
       <Section
         numeral="II."
         title="Technical specifications"
-        description="Specification fields are configured per category."
+        description="Fill in specification values for this category, or add a new specification field below."
       >
-        {attributes.length === 0 ? (
-          <p className="text-sm italic text-muted">
-            No specification fields are configured for this category.
-          </p>
-        ) : (
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-            {attributes.map((attr) => (
-              <div key={attr.id}>
-                <label className="field-label">
-                  {attr.name}
-                  {attr.unit ? ` (${attr.unit})` : ""}
-                  {attr.is_required ? " *" : ""}
-                </label>
-                <input
-                  type="text"
-                  required={attr.is_required}
-                  value={specValues[attr.id] || ""}
-                  onChange={(e) =>
-                    setSpecValues((prev) => ({ ...prev, [attr.id]: e.target.value }))
-                  }
-                  className="input"
-                />
-              </div>
-            ))}
+        <div className="space-y-6">
+          {attributes.length === 0 ? (
+            <p className="text-sm italic text-muted">
+              No specification fields configured yet — add your first field
+              below.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+              {attributes.map((attr) => (
+                <div key={attr.id}>
+                  <label className="field-label">
+                    {attr.name}
+                    {attr.unit ? ` (${attr.unit})` : ""}
+                    {attr.is_required ? " *" : ""}
+                  </label>
+                  <input
+                    type="text"
+                    required={attr.is_required}
+                    value={specValues[attr.id] || ""}
+                    onChange={(e) =>
+                      setSpecValues((prev) => ({
+                        ...prev,
+                        [attr.id]: e.target.value,
+                      }))
+                    }
+                    placeholder={`Enter ${attr.name.toLowerCase()}`}
+                    className="input"
+                  />
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Inline Add New Specification Attribute */}
+          <div className="rounded-sm border border-line bg-parchment/50 p-4">
+            <p className="eyebrow mb-3">Add new specification field to category</p>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <input
+                type="text"
+                value={newAttrName}
+                onChange={(e) => setNewAttrName(e.target.value)}
+                placeholder="Field name (e.g. Material, Purity, Voltage)"
+                className="input !py-1.5 !text-xs sm:flex-1"
+              />
+              <input
+                type="text"
+                value={newAttrUnit}
+                onChange={(e) => setNewAttrUnit(e.target.value)}
+                placeholder="Unit (optional, e.g. PSI, %, V)"
+                className="input !py-1.5 !text-xs sm:!w-48"
+              />
+              <button
+                type="button"
+                disabled={addingAttr || !newAttrName.trim()}
+                onClick={handleAddSpecificationField}
+                className="btn-outline shrink-0 !py-1.5"
+              >
+                <Plus className="h-3 w-3" />
+                {addingAttr ? "Adding…" : "Add field"}
+              </button>
+            </div>
           </div>
-        )}
+        </div>
       </Section>
 
       {/* III. Certificates */}
       <Section
         numeral="III."
         title="Certificates"
-        description="Mandatory certificates for the category are pre-selected."
+        description="Select category certificates or attach any custom certificate (API 6D, ISO 9001, SDS, CE, etc.)."
       >
-        {requirements.length === 0 ? (
-          <p className="text-sm italic text-muted">
-            No certificate requirements for this category.
-          </p>
-        ) : (
-          <div className="divide-y divide-line border-y border-line">
-            {requirements.map((req) => {
-              const state = selectedCerts[req.id] || { enabled: false, certNumber: "" };
-              return (
+        <div className="space-y-6">
+          {requirements.length > 0 && (
+            <div className="divide-y divide-line border-y border-line">
+              {requirements.map((req) => {
+                const state = selectedCerts[req.id] || {
+                  enabled: false,
+                  certNumber: "",
+                };
+                return (
+                  <div
+                    key={req.id}
+                    className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <label className="flex cursor-pointer items-center gap-3">
+                      <input
+                        type="checkbox"
+                        checked={state.enabled}
+                        onChange={(e) =>
+                          setSelectedCerts((prev) => ({
+                            ...prev,
+                            [req.id]: { ...state, enabled: e.target.checked },
+                          }))
+                        }
+                        className="h-4 w-4 accent-navy"
+                      />
+                      <span className="text-sm text-ink">
+                        {req.approval_code}
+                        <span className="ml-2 text-xs text-muted">
+                          {req.name}
+                        </span>
+                      </span>
+                      {req.is_mandatory && (
+                        <span className="tag !text-gold-dark">Mandatory</span>
+                      )}
+                    </label>
+                    {state.enabled && (
+                      <input
+                        type="text"
+                        value={state.certNumber}
+                        onChange={(e) =>
+                          setSelectedCerts((prev) => ({
+                            ...prev,
+                            [req.id]: { ...state, certNumber: e.target.value },
+                          }))
+                        }
+                        placeholder="Certificate no. (auto if blank)"
+                        className="input font-mono !text-xs sm:!w-56"
+                      />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Added Custom Certificates List */}
+          {customCerts.length > 0 && (
+            <div className="divide-y divide-line rounded-sm border border-line bg-paper">
+              {customCerts.map((c) => (
                 <div
-                  key={req.id}
-                  className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between"
+                  key={c.id}
+                  className="flex items-center justify-between gap-3 px-4 py-3 text-xs"
                 >
-                  <label className="flex cursor-pointer items-center gap-3">
-                    <input
-                      type="checkbox"
-                      checked={state.enabled}
-                      onChange={(e) =>
-                        setSelectedCerts((prev) => ({
-                          ...prev,
-                          [req.id]: { ...state, enabled: e.target.checked },
-                        }))
-                      }
-                      className="h-4 w-4 accent-navy"
-                    />
-                    <span className="text-sm text-ink">
-                      {req.approval_code}
-                      <span className="ml-2 text-xs text-muted">{req.name}</span>
+                  <div>
+                    <span className="font-semibold text-ink">
+                      {c.certificate_name}
                     </span>
-                    {req.is_mandatory && <span className="tag !text-gold-dark">Mandatory</span>}
-                  </label>
-                  {state.enabled && (
-                    <input
-                      type="text"
-                      value={state.certNumber}
-                      onChange={(e) =>
-                        setSelectedCerts((prev) => ({
-                          ...prev,
-                          [req.id]: { ...state, certNumber: e.target.value },
-                        }))
-                      }
-                      placeholder="Certificate number"
-                      className="input font-mono !text-xs sm:!w-56"
-                    />
-                  )}
+                    {c.certificate_number && (
+                      <span className="ml-2 font-mono text-muted">
+                        #{c.certificate_number}
+                      </span>
+                    )}
+                    {c.issued_by && (
+                      <span className="ml-2 text-ink-soft">
+                        · {c.issued_by}
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveCustomCertificate(c.id)}
+                    className="cursor-pointer text-muted hover:text-burgundy"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
                 </div>
-              );
-            })}
+              ))}
+            </div>
+          )}
+
+          {/* Inline Add Custom Certificate */}
+          <div className="rounded-sm border border-line bg-parchment/50 p-4">
+            <p className="eyebrow mb-3">Add custom certificate</p>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
+              <input
+                type="text"
+                value={customCertName}
+                onChange={(e) => setCustomCertName(e.target.value)}
+                placeholder="Certificate (e.g. API 6D, SDS)"
+                className="input !py-1.5 !text-xs"
+              />
+              <input
+                type="text"
+                value={customCertNo}
+                onChange={(e) => setCustomCertNo(e.target.value)}
+                placeholder="Certificate no."
+                className="input font-mono !py-1.5 !text-xs"
+              />
+              <input
+                type="text"
+                value={customCertIssuer}
+                onChange={(e) => setCustomCertIssuer(e.target.value)}
+                placeholder="Issued by (optional)"
+                className="input !py-1.5 !text-xs"
+              />
+              <button
+                type="button"
+                disabled={!customCertName.trim()}
+                onClick={handleAddCustomCertificate}
+                className="btn-outline !py-1.5"
+              >
+                <Plus className="h-3 w-3" />
+                Add certificate
+              </button>
+            </div>
           </div>
-        )}
+        </div>
       </Section>
 
       {/* IV. Brand & Suppliers */}
@@ -532,7 +756,11 @@ export function CreateProductPanel({
         <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
           <div>
             <label className="field-label">Brand</label>
-            <select value={brandId} onChange={(e) => setBrandId(e.target.value)} className="input">
+            <select
+              value={brandId}
+              onChange={(e) => setBrandId(e.target.value)}
+              className="input"
+            >
               <option value="">Select brand</option>
               {brands.map((b) => (
                 <option key={b.id} value={b.id}>
@@ -594,7 +822,11 @@ export function CreateProductPanel({
         <div className="mt-8 border-t border-line pt-6">
           <label className="field-label">Point of contact</label>
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            <select value={contactId} onChange={(e) => setContactId(e.target.value)} className="input">
+            <select
+              value={contactId}
+              onChange={(e) => setContactId(e.target.value)}
+              className="input"
+            >
               <option value="">Select contact</option>
               {contacts.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -637,7 +869,11 @@ export function CreateProductPanel({
       </Section>
 
       <div className="flex justify-end border-t border-line pt-8">
-        <button type="submit" disabled={submitting} className="btn-primary !px-8 !py-3">
+        <button
+          type="submit"
+          disabled={submitting}
+          className="btn-primary !px-8 !py-3"
+        >
           {submitting ? "Saving…" : "Save product"}
         </button>
       </div>

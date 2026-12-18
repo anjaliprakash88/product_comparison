@@ -179,6 +179,32 @@ export function fetchCategoryAttributes(
   );
 }
 
+export function createCategoryAttribute(
+  categoryId: number,
+  payload: {
+    name: string;
+    code: string;
+    unit?: string;
+    is_required?: boolean;
+  }
+): Promise<CategoryAttribute> {
+  return requestJson<CategoryAttribute>(
+    `/api/backend/categories/${categoryId}/filter-attributes`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        category: categoryId,
+        name: payload.name,
+        code: payload.code,
+        unit: payload.unit || "",
+        data_type: "text",
+        is_required: Boolean(payload.is_required),
+        is_active: true,
+      }),
+    }
+  );
+}
+
 export function fetchApprovalRequirements(
   categoryId?: number | null
 ): Promise<ApprovalRequirement[]> {
