@@ -15,6 +15,9 @@ urlpatterns = [
     path("api/", include("supplier_offers.urls")),
     path("api/", include("comparisons.urls")),
     path("api/", include("reports.urls")),
+    path("api/", include("google_integration.urls")),
+    path("api/", include("portal_access.urls")),
+    path("api/", include("tenders.urls")),
 ]
 
 if settings.DEBUG:

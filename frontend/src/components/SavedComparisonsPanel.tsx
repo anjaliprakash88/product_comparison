@@ -11,7 +11,11 @@ import type { SavedComparisonRecord } from "@/types/api";
 
 interface SavedComparisonsPanelProps {
   refreshKey: number;
-  onOpenComparison: (productIds: number[], savedId: number) => void;
+  onOpenComparison: (
+    productIds: number[],
+    savedId: number,
+    requirementId?: number | null
+  ) => void;
   onAuthExpired: () => void;
 }
 
@@ -106,11 +110,17 @@ export function SavedComparisonsPanel({
               className="flex flex-col gap-3.5 px-4 py-4 sm:px-6 sm:py-5 sm:flex-row sm:items-center sm:justify-between"
             >
               <div className="min-w-0">
-                <div className="flex items-baseline gap-3">
+                <div className="flex flex-wrap items-baseline gap-2.5">
                   <span className="font-mono text-xs text-muted">#{rec.id}</span>
                   <h4 className="truncate font-serif text-lg text-ink">
                     {rec.title || `Comparison #${rec.id}`}
                   </h4>
+                  {rec.requirement_baseline?.tender_number && (
+                    <span className="tag !border-gold/40 !bg-gold-soft !text-gold-dark">
+                      {rec.requirement_baseline.tender_number} · BOQ{" "}
+                      {rec.requirement_baseline.boq_number}
+                    </span>
+                  )}
                 </div>
                 <p className="mt-1 text-xs text-ink-soft">
                   {rec.items.map((it) => it.product_sku).join(" · ")}
@@ -126,7 +136,8 @@ export function SavedComparisonsPanel({
                     onClick={() =>
                       onOpenComparison(
                         rec.items.map((it) => it.product),
-                        rec.id
+                        rec.id,
+                        rec.requirement ?? null
                       )
                     }
                     className="btn-outline flex-1 sm:flex-initial"

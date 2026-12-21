@@ -27,12 +27,13 @@ import {
   formatDualPrice,
   type CurrencyDisplayMode,
 } from "@/lib/currency";
-import type {
-  Brand,
-  Product,
-  ProductCategory,
-  ProductClassification,
-  ProductDocumentType,
+import {
+  DOCUMENT_TYPE_OPTIONS,
+  type Brand,
+  type Product,
+  type ProductCategory,
+  type ProductClassification,
+  type ProductDocumentType,
 } from "@/types/api";
 
 interface SelectProductWorkbenchProps {
@@ -566,12 +567,11 @@ export function SelectProductWorkbench({
                 }
                 className="input"
               >
-                <option value="datasheet">Technical Datasheet</option>
-                <option value="drawing">Technical Drawing</option>
-                <option value="brochure">Catalog / Brochure</option>
-                <option value="manual">User / Installation Manual</option>
-                <option value="sds">Safety Data Sheet (SDS)</option>
-                <option value="other">Other Document</option>
+                {DOCUMENT_TYPE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
               </select>
             </div>
 

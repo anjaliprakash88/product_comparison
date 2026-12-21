@@ -13,27 +13,35 @@ import {
 } from "lucide-react";
 import {
   ApiError,
+  createApprovalAuthority,
+  createApprovalRequirement,
   createBrand,
+  createCategory,
   createCategoryAttribute,
+  createClassification,
   createContact,
+  createCountry,
   createProduct,
   createSupplier,
+  fetchApprovalAuthorities,
   fetchApprovalRequirements,
   fetchCategoryAttributes,
+  fetchCountries,
   uploadProductDocument,
 } from "@/lib/api";
 import { USD_TO_AED_RATE, formatAmount, toUsdAndAed } from "@/lib/currency";
-import type {
-  ApprovalRequirement,
-  Brand,
-  CategoryAttribute,
-  PointOfContact,
-  Product,
-  ProductCategory,
-  ProductClassification,
-  ProductCertificateItem,
-  ProductDocumentType,
-  Supplier,
+import {
+  DOCUMENT_TYPE_OPTIONS,
+  type ApprovalRequirement,
+  type Brand,
+  type CategoryAttribute,
+  type PointOfContact,
+  type Product,
+  type ProductCategory,
+  type ProductClassification,
+  type ProductCertificateItem,
+  type ProductDocumentType,
+  type Supplier,
 } from "@/types/api";
 
 interface CreateProductPanelProps {
@@ -63,15 +71,6 @@ interface GeneralDocumentDraft {
   document_type: ProductDocumentType;
   file: File;
 }
-
-const DOCUMENT_TYPE_OPTIONS: { value: ProductDocumentType; label: string }[] = [
-  { value: "datasheet", label: "Technical Datasheet" },
-  { value: "drawing", label: "Technical Drawing" },
-  { value: "brochure", label: "Catalog / Brochure" },
-  { value: "manual", label: "User / Installation Manual" },
-  { value: "sds", label: "Safety Data Sheet (SDS)" },
-  { value: "other", label: "Other Document" },
-];
 
 function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -176,6 +175,10 @@ export function CreateProductPanel({
   const [customCertName, setCustomCertName] = useState("");
   const [customCertNo, setCustomCertNo] = useState("");
   const [customCertIssuer, setCustomCertIssuer] = useState("");
+  const [newReqCode, setNewReqCode] = useState("");
+  const [newReqName, setNewReqName] = useState("");
+  const [newReqMandatory, setNewReqMandatory] = useState(true);
+  const [addingReq, setAddingReq] = useState(false);
 
   // General Documents (Datasheet, Drawing, Brochure, Manual, SDS)
   const [stagedDocs, setStagedDocs] = useState<GeneralDocumentDraft[]>([]);
@@ -191,6 +194,8 @@ export function CreateProductPanel({
   const [contactId, setContactId] = useState("");
 
   // Quick-add inputs
+  const [newCategoryName, setNewCategoryName] = useState("");
+  const [newClassificationName, setNewClassificationName] = useState("");
   const [newBrandName, setNewBrandName] = useState("");
   const [newMfgName, setNewMfgName] = useState("");
   const [newDistName, setNewDistName] = useState("");
@@ -302,6 +307,56 @@ export function CreateProductPanel({
     setCustomCerts((prev) => prev.filter((c) => c.id !== id));
   }
 
+  async function handleAddCategoryRequirement() {
+    if (!effectiveCategoryId || !newReqCode.trim()) return;
+    setAddingReq(true);
+    setError(null);
+    try {
+      let countries = await fetchCountries();
+      if (countries.length === 0) {
+        countries = [await createCountry({ name: "International", code: "INT" })];
+      }
+      const targetCountry = countries[0];
+
+      let authorities = await fetchApprovalAuthorities(targetCountry.id);
+      if (authorities.length === 0) {
+        authorities = [
+          await createApprovalAuthority({
+            country: targetCountry.id,
+            name: "Standard Regulatory Authority",
+            code: "STD",
+          }),
+        ];
+      }
+      const targetAuth = authorities[0];
+
+      const created = await createApprovalRequirement({
+        category: Number(effectiveCategoryId),
+        country: targetCountry.id,
+        authority: targetAuth.id,
+        approval_code: newReqCode.trim(),
+        name: newReqName.trim() || newReqCode.trim(),
+        is_mandatory: newReqMandatory,
+      });
+
+      setRequirements((prev) => [...prev, created]);
+      setSelectedCerts((prev) => ({
+        ...prev,
+        [created.id]: { enabled: true, certNumber: "" },
+      }));
+      setNewReqCode("");
+      setNewReqName("");
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Failed to add category certificate requirement."
+      );
+    } finally {
+      setAddingReq(false);
+    }
+  }
+
   function handleStageDocument() {
     if (!docFile) return;
     const fallbackTitle = docFile.name.replace(/\.[^/.]+$/, "");
@@ -323,6 +378,50 @@ export function CreateProductPanel({
 
   function handleRemoveStagedDocument(id: string) {
     setStagedDocs((prev) => prev.filter((d) => d.id !== id));
+  }
+
+  async function handleQuickAddCategory() {
+    if (!newCategoryName.trim()) return;
+    setError(null);
+    try {
+      const code = newCategoryName
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9]+/g, "_")
+        .slice(0, 12);
+      const created = await createCategory({
+        name: newCategoryName.trim(),
+        code: code || `CAT_${Date.now()}`,
+      });
+      setNewCategoryName("");
+      setCategoryId(String(created.id));
+      onMasterDataCreated();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to add category.");
+    }
+  }
+
+  async function handleQuickAddClassification() {
+    if (!newClassificationName.trim()) return;
+    setError(null);
+    try {
+      const code = newClassificationName
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9]+/g, "_")
+        .slice(0, 12);
+      const created = await createClassification({
+        name: newClassificationName.trim(),
+        code: code || `CLS_${Date.now()}`,
+      });
+      setNewClassificationName("");
+      setClassificationId(String(created.id));
+      onMasterDataCreated();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to add classification."
+      );
+    }
   }
 
   async function handleQuickAddBrand() {
@@ -451,13 +550,96 @@ export function CreateProductPanel({
         issued_by: c.issued_by || "",
       }));
 
+      // Auto-create any typed quick-add Brand / Manufacturer / Distributor / Contact / Classification
+      // if the user filled the input box and clicked "Save product" without clicking "+" first.
+      let resolvedClassificationId = classificationId
+        ? Number(classificationId)
+        : null;
+      let resolvedBrandId = brandId ? Number(brandId) : null;
+      let resolvedMfgId = manufacturerId ? Number(manufacturerId) : null;
+      let resolvedDistId = distributorId ? Number(distributorId) : null;
+      let resolvedContactId = contactId ? Number(contactId) : null;
+      let createdMasterRecord = false;
+
+      if (!resolvedClassificationId && newClassificationName.trim()) {
+        const createdCls = await createClassification({
+          name: newClassificationName.trim(),
+          code: newClassificationName
+            .trim()
+            .toUpperCase()
+            .replace(/[^A-Z0-9]/g, "_")
+            .slice(0, 20),
+        });
+        resolvedClassificationId = createdCls.id;
+        setClassificationId(String(createdCls.id));
+        setNewClassificationName("");
+        createdMasterRecord = true;
+      }
+
+      if (!resolvedBrandId && newBrandName.trim()) {
+        const createdBrand = await createBrand({
+          name: newBrandName.trim(),
+          country: country.trim(),
+        });
+        resolvedBrandId = createdBrand.id;
+        setBrandId(String(createdBrand.id));
+        setNewBrandName("");
+        createdMasterRecord = true;
+      }
+
+      if (!resolvedMfgId && newMfgName.trim()) {
+        const createdMfg = await createSupplier({
+          supplier_name: newMfgName.trim(),
+          supplier_type: "oem",
+          country: country.trim(),
+        });
+        resolvedMfgId = createdMfg.id;
+        setManufacturerId(String(createdMfg.id));
+        setNewMfgName("");
+        createdMasterRecord = true;
+      }
+
+      if (!resolvedDistId && newDistName.trim()) {
+        const createdDist = await createSupplier({
+          supplier_name: newDistName.trim(),
+          supplier_type: "distributor",
+          country: country.trim(),
+        });
+        resolvedDistId = createdDist.id;
+        setDistributorId(String(createdDist.id));
+        setNewDistName("");
+        createdMasterRecord = true;
+      }
+
+      if (!resolvedContactId && newPocName.trim()) {
+        const pocSupplierId = resolvedDistId || resolvedMfgId;
+        if (pocSupplierId) {
+          const createdPoc = await createContact({
+            supplier: pocSupplierId,
+            name: newPocName.trim(),
+            email: newPocEmail.trim(),
+            phone: newPocPhone.trim(),
+          });
+          resolvedContactId = createdPoc.id;
+          setContactId(String(createdPoc.id));
+          setNewPocName("");
+          setNewPocEmail("");
+          setNewPocPhone("");
+          createdMasterRecord = true;
+        }
+      }
+
+      if (createdMasterRecord) {
+        onMasterDataCreated();
+      }
+
       const created = await createProduct({
         category: Number(effectiveCategoryId),
-        classification: classificationId ? Number(classificationId) : null,
-        brand: brandId ? Number(brandId) : null,
-        manufacturer: manufacturerId ? Number(manufacturerId) : null,
-        distributor: distributorId ? Number(distributorId) : null,
-        point_of_contact: contactId ? Number(contactId) : null,
+        classification: resolvedClassificationId,
+        brand: resolvedBrandId,
+        manufacturer: resolvedMfgId,
+        distributor: resolvedDistId,
+        point_of_contact: resolvedContactId,
         name: name.trim(),
         sku: sku.trim(),
         country_of_origin: country.trim(),
@@ -595,6 +777,12 @@ export function CreateProductPanel({
                 </option>
               ))}
             </select>
+            <QuickAdd
+              value={newCategoryName}
+              onChange={setNewCategoryName}
+              onAdd={handleQuickAddCategory}
+              placeholder="New category"
+            />
           </div>
           <div>
             <label className="field-label">Classification</label>
@@ -610,6 +798,12 @@ export function CreateProductPanel({
                 </option>
               ))}
             </select>
+            <QuickAdd
+              value={newClassificationName}
+              onChange={setNewClassificationName}
+              onAdd={handleQuickAddClassification}
+              placeholder="New classification"
+            />
           </div>
           <div>
             <label className="field-label">Product name *</label>
@@ -1037,6 +1231,47 @@ export function CreateProductPanel({
               >
                 <Plus className="h-3 w-3" />
                 Add certificate
+              </button>
+            </div>
+          </div>
+
+          {/* Inline Add Category-Wide Certificate Requirement */}
+          <div className="rounded-sm border border-line bg-parchment/50 p-4">
+            <p className="eyebrow mb-3">
+              Define new category certificate requirement
+            </p>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
+              <input
+                type="text"
+                value={newReqCode}
+                onChange={(e) => setNewReqCode(e.target.value)}
+                placeholder="Code (e.g. ATEX, API 6D)"
+                className="input !py-1.5 !text-xs"
+              />
+              <input
+                type="text"
+                value={newReqName}
+                onChange={(e) => setNewReqName(e.target.value)}
+                placeholder="Requirement title"
+                className="input !py-1.5 !text-xs"
+              />
+              <label className="flex cursor-pointer items-center gap-2 px-2 text-xs text-ink-soft">
+                <input
+                  type="checkbox"
+                  checked={newReqMandatory}
+                  onChange={(e) => setNewReqMandatory(e.target.checked)}
+                  className="h-4 w-4 accent-navy"
+                />
+                Mandatory for category
+              </label>
+              <button
+                type="button"
+                disabled={addingReq || !newReqCode.trim()}
+                onClick={handleAddCategoryRequirement}
+                className="btn-outline !py-1.5"
+              >
+                <Plus className="h-3 w-3" />
+                {addingReq ? "Saving…" : "Save requirement"}
               </button>
             </div>
           </div>

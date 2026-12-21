@@ -4,10 +4,10 @@ import os
 from django.http import FileResponse, Http404
 from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.generics import DestroyAPIView, GenericAPIView, ListCreateAPIView
-from rest_framework.pagination import PageNumberPagination
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 
+from common.pagination import StandardResultsPagination
 from products.models import ProductDocument
 from products.selectors import (
     get_active_brands,
@@ -23,15 +23,6 @@ from products.serializers import (
     ProductDocumentSerializer,
     ProductSerializer,
 )
-
-
-# =======================================================================
-# Standard Results Pagination
-# =======================================================================
-class StandardResultsPagination(PageNumberPagination):
-    page_size = 20
-    page_size_query_param = "page_size"
-    max_page_size = 100
 
 
 # =======================================================================

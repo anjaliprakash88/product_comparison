@@ -4,6 +4,7 @@ import { FormEvent, useState } from "react";
 import {
   AlertCircle,
   AlertTriangle,
+  ArrowLeft,
   CheckCircle2,
   FileSpreadsheet,
   FileText,
@@ -28,22 +29,26 @@ import type { ComparisonMatrix, ComparisonProductColumn, SaveComparisonResponse 
 interface ComparisonPanelProps {
   matrix: ComparisonMatrix | null;
   productIds: number[];
+  requirementId?: number | null;
   loading: boolean;
   error: string | null;
   activeSavedId: number | null;
   onSaved: (res: SaveComparisonResponse) => void;
   onGoToProducts: () => void;
+  onBackToTender?: () => void;
   onAuthExpired: () => void;
 }
 
 export function ComparisonPanel({
   matrix,
   productIds,
+  requirementId = null,
   loading,
   error,
   activeSavedId,
   onSaved,
   onGoToProducts,
+  onBackToTender,
   onAuthExpired,
 }: ComparisonPanelProps) {
   const [title, setTitle] = useState("");
@@ -63,13 +68,17 @@ export function ComparisonPanel({
 
   async function handleSave(e: FormEvent) {
     e.preventDefault();
-    if (!title.trim() || productIds.length < 2) return;
+    if (!title.trim() || (productIds.length < 2 && !requirementId)) return;
     setSaving(true);
     setSaveError(null);
     try {
       const res = await saveComparison({
         title: title.trim(),
-        product_ids: productIds,
+        product_ids:
+          productIds.length >= 2
+            ? productIds
+            : matrix?.products.map((p) => p.product_id),
+        requirement_id: requirementId ?? matrix?.requirement_baseline?.id ?? null,
       });
       setSavedResult(res);
       setTitle("");
@@ -177,6 +186,7 @@ export function ComparisonPanel({
   }
 
   const { validation } = matrix;
+  const baseline = matrix.requirement_baseline;
 
   const priceStats = computePriceSpread(
     matrix.products.map((col) => ({
@@ -280,32 +290,91 @@ export function ComparisonPanel({
               </button>
             </div>
           </div>
-        ) : (
-          productIds.length >= 2 && (
-            <form
-              onSubmit={handleSave}
-              className="flex flex-col gap-2 sm:flex-row sm:items-center"
-            >
-              <input
-                type="text"
-                required
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="Comparison title"
-                className="input sm:!w-64"
-              />
-              <button
-                type="submit"
-                disabled={saving}
-                className="btn-primary w-full sm:w-auto"
+          ) : (
+            (productIds.length >= 2 || matrix.products.length >= 2) && (
+              <form
+                onSubmit={handleSave}
+                className="flex flex-col gap-2 sm:flex-row sm:items-center"
               >
-                {saving ? "Saving…" : "Save comparison"}
-              </button>
-            </form>
-          )
-        )}
+                <input
+                  type="text"
+                  required
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder={
+                    baseline
+                      ? `${baseline.tender_number} — BOQ ${baseline.boq_number}`
+                      : "Comparison title"
+                  }
+                  className="input sm:!w-64"
+                />
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="btn-primary w-full sm:w-auto"
+                >
+                  {saving ? "Saving…" : "Save comparison"}
+                </button>
+              </form>
+            )
+          )}
         </div>
       </div>
+
+      {/* Tender BOQ Requirement Baseline Context Banner */}
+      {baseline && (
+        <div className="card border-gold/40 bg-gold-soft/40 p-4 sm:p-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="eyebrow !text-gold-dark">
+                Tender BOQ Baseline
+              </span>
+              <span className="font-mono text-xs font-semibold text-ink">
+                {baseline.tender_number}
+              </span>
+              <span className="tag">BOQ {baseline.boq_number}</span>
+              <span className="tag">
+                Qty: {baseline.quantity} {baseline.uom}
+              </span>
+              {baseline.buyer_target_price && (
+                <span className="tag">
+                  Target: {baseline.currency} {baseline.buyer_target_price}
+                </span>
+              )}
+            </div>
+            <p className="font-serif text-base sm:text-lg text-ink">
+              {baseline.required_product_name}
+            </p>
+            {(baseline.delivery_period ||
+              baseline.warranty ||
+              baseline.standards_notes) && (
+              <p className="text-xs text-ink-soft">
+                {[
+                  baseline.delivery_period
+                    ? `Delivery: ${baseline.delivery_period}`
+                    : null,
+                  baseline.warranty ? `Warranty: ${baseline.warranty}` : null,
+                  baseline.standards_notes
+                    ? `Standards: ${baseline.standards_notes}`
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </p>
+            )}
+          </div>
+          {onBackToTender && (
+            <button
+              type="button"
+              onClick={onBackToTender}
+              className="btn-outline shrink-0"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Back to Tender BOQ
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Unit Price Range & Max - Min Difference Summary (USD <-> AED) */}
       {priceStats && (
@@ -450,10 +519,15 @@ export function ComparisonPanel({
         {/* Criterion-by-criterion cards */}
         {matrix.rows.map((row) => (
           <div key={row.criterion} className="card overflow-hidden">
-            <div className="border-b border-line bg-parchment px-4 py-2.5">
+            <div className="border-b border-line bg-parchment px-4 py-2.5 flex items-center justify-between gap-2">
               <span className="text-xs font-semibold uppercase tracking-[0.1em] text-ink">
                 {row.criterion}
               </span>
+              {row.required && (
+                <span className="text-[11px] font-medium text-gold-dark">
+                  BOQ Req: {row.required}
+                </span>
+              )}
             </div>
             <div className="divide-y divide-line">
               {matrix.products.map((col) => {
@@ -513,6 +587,19 @@ export function ComparisonPanel({
                 <th className="sticky left-0 z-10 min-w-[140px] sm:min-w-[200px] border-r border-line bg-parchment px-4 py-4 sm:px-6 sm:py-5 align-bottom">
                   <span className="eyebrow">Criterion</span>
                 </th>
+                {baseline && (
+                  <th className="min-w-[175px] sm:min-w-[205px] border-r border-gold/40 bg-gold-soft/50 px-4 py-4 sm:px-5 sm:py-5 align-top font-normal">
+                    <p className="eyebrow !text-gold-dark">
+                      BOQ {baseline.boq_number}
+                    </p>
+                    <p className="mt-1 font-serif text-sm sm:text-base leading-snug text-ink">
+                      {baseline.required_product_name}
+                    </p>
+                    <p className="mt-1.5 text-xs text-ink-soft">
+                      Required: {baseline.quantity} {baseline.uom}
+                    </p>
+                  </th>
+                )}
                 {matrix.products.map((col) => (
                   <th
                     key={col.product_id}
@@ -541,6 +628,11 @@ export function ComparisonPanel({
                   <td className="sticky left-0 z-10 border-r border-line bg-parchment px-4 py-3 sm:px-6 sm:py-3.5 text-xs sm:text-sm text-ink">
                     {row.criterion}
                   </td>
+                  {baseline && (
+                    <td className="border-r border-gold/30 bg-gold-soft/30 px-4 py-3 sm:px-5 sm:py-3.5 text-xs sm:text-sm font-medium text-gold-dark">
+                      {row.required ?? "—"}
+                    </td>
+                  )}
                   {matrix.products.map((col) => {
                     const rawVal =
                       row.values[String(col.product_id)] ?? "Not Provided";

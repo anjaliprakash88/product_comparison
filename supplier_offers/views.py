@@ -1,9 +1,9 @@
 from rest_framework import status
 from rest_framework.generics import GenericAPIView
-from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from common.pagination import StandardResultsPagination
 from supplier_offers.selectors import get_filtered_offers
 from supplier_offers.serializers import (
     OfferFilterRequestSerializer,
@@ -12,21 +12,12 @@ from supplier_offers.serializers import (
 
 
 # =======================================================================
-# Supplier Offers Pagination
-# =======================================================================
-class OfferPagination(PageNumberPagination):
-    page_size = 20
-    page_size_query_param = "page_size"
-    max_page_size = 100
-
-
-# =======================================================================
 # Filtered Supplier Offers API View
 # =======================================================================
 class FilteredOffersView(GenericAPIView):
     permission_classes = [IsAuthenticated]
     serializer_class = OfferFilterRequestSerializer
-    pagination_class = OfferPagination
+    pagination_class = StandardResultsPagination
 
     def post(self, request):
         serializer = self.get_serializer(data=request.data)

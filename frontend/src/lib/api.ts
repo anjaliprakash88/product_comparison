@@ -1,10 +1,23 @@
 import type {
+  ApprovalAuthorityItem,
   ApprovalRequirement,
   AuthSession,
   Brand,
+  BuyerPortalAccessRecord,
+  CandidateProductItem,
+  CandidateSearchResponse,
   CategoryAttribute,
+  CategoryRequirementTemplate,
+  CheckPortalReplyResponse,
   ComparisonMatrix,
+  CountryItem,
+  CreatePortalAccessPayload,
   CreateProductPayload,
+  CreateTenderPayload,
+  CreateTenderRequirementPayload,
+  FilteredOffersResponse,
+  GoogleOAuthStatus,
+  OfferFilterRequest,
   PaginatedResponse,
   PointOfContact,
   Product,
@@ -12,10 +25,20 @@ import type {
   ProductClassification,
   ProductDocumentItem,
   ProductDocumentType,
+  QuickCreateSupplierProductPayload,
   SaveComparisonResponse,
   SavedComparisonRecord,
+  SelectionQuantitySummary,
+  SendPortalEmailResponse,
   Supplier,
   SupplierType,
+  TenderComplianceSheet,
+  TenderDocType,
+  TenderDocumentItem,
+  TenderProductSelectionItem,
+  TenderRecord,
+  TenderRequirementRecord,
+  TenderResponsePackage,
 } from "@/types/api";
 
 export class ApiError extends Error {
@@ -101,12 +124,34 @@ export function fetchCategories(
   );
 }
 
+export function createCategory(payload: {
+  name: string;
+  code: string;
+  description?: string;
+}): Promise<ProductCategory> {
+  return requestJson<ProductCategory>("/api/backend/categories", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
 export function fetchClassifications(
   pageSize = 100
 ): Promise<PaginatedResponse<ProductClassification>> {
   return requestJson<PaginatedResponse<ProductClassification>>(
     `/api/backend/classifications?page_size=${pageSize}`
   );
+}
+
+export function createClassification(payload: {
+  name: string;
+  code: string;
+  description?: string;
+}): Promise<ProductClassification> {
+  return requestJson<ProductClassification>("/api/backend/classifications", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
 }
 
 export function fetchBrands(
@@ -218,6 +263,60 @@ export function fetchApprovalRequirements(
   );
 }
 
+export function fetchCountries(): Promise<CountryItem[]> {
+  return requestJson<CountryItem[]>("/api/backend/accreditations/countries");
+}
+
+export function createCountry(payload: {
+  name: string;
+  code: string;
+}): Promise<CountryItem> {
+  return requestJson<CountryItem>("/api/backend/accreditations/countries", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchApprovalAuthorities(
+  countryId?: number | null
+): Promise<ApprovalAuthorityItem[]> {
+  const query = countryId ? `?country_id=${countryId}` : "";
+  return requestJson<ApprovalAuthorityItem[]>(
+    `/api/backend/accreditations/authorities${query}`
+  );
+}
+
+export function createApprovalAuthority(payload: {
+  country: number;
+  name: string;
+  code: string;
+}): Promise<ApprovalAuthorityItem> {
+  return requestJson<ApprovalAuthorityItem>(
+    "/api/backend/accreditations/authorities",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export function createApprovalRequirement(payload: {
+  category: number;
+  country: number;
+  authority: number;
+  name: string;
+  approval_code: string;
+  is_mandatory?: boolean;
+}): Promise<ApprovalRequirement> {
+  return requestJson<ApprovalRequirement>(
+    "/api/backend/accreditations/requirements",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
 // Products
 export function fetchProducts(options: {
   categoryId?: number | null;
@@ -302,26 +401,452 @@ export function getProductDocumentDownloadUrl(docId: number): string {
   return `/api/backend/products/documents/${docId}/download`;
 }
 
-// Comparisons
-export function compareProducts(productIds: number[]): Promise<ComparisonMatrix> {
-  return requestJson<ComparisonMatrix>("/api/backend/comparisons/compare", {
-    method: "POST",
-    body: JSON.stringify({ product_ids: productIds }),
+// Supplier Commercial Offers
+export function filterSupplierOffers(
+  filters: OfferFilterRequest,
+  page = 1,
+  pageSize = 20
+): Promise<FilteredOffersResponse> {
+  const params = new URLSearchParams({
+    page: String(page),
+    page_size: String(pageSize),
   });
+  return requestJson<FilteredOffersResponse>(
+    `/api/backend/offers/filter?${params.toString()}`,
+    {
+      method: "POST",
+      body: JSON.stringify(filters),
+    }
+  );
 }
 
-export function saveComparison(payload: {
-  title: string;
-  product_ids: number[];
-}): Promise<SaveComparisonResponse> {
-  return requestJson<SaveComparisonResponse>("/api/backend/comparisons/save", {
+// Google OAuth 2.0 & Gmail Integration
+export function fetchGoogleOAuthStatus(): Promise<GoogleOAuthStatus> {
+  return requestJson<GoogleOAuthStatus>("/api/backend/auth/google/status");
+}
+
+export function disconnectGoogleOAuth(): Promise<{ connected: boolean }> {
+  return requestJson<{ connected: boolean }>(
+    "/api/backend/auth/google/disconnect",
+    { method: "POST" }
+  );
+}
+
+// Buyer E-Procurement Portal Access
+export function fetchPortalAccessList(options?: {
+  country?: string;
+  sourcePortal?: string;
+  requestStatus?: string;
+  search?: string;
+  page?: number;
+  pageSize?: number;
+}): Promise<PaginatedResponse<BuyerPortalAccessRecord>> {
+  const params = new URLSearchParams();
+  if (options?.country?.trim()) params.set("country", options.country.trim());
+  if (options?.sourcePortal)
+    params.set("source_portal", options.sourcePortal);
+  if (options?.requestStatus)
+    params.set("request_status", options.requestStatus);
+  if (options?.search?.trim()) params.set("search", options.search.trim());
+  params.set("page", String(options?.page || 1));
+  params.set("page_size", String(options?.pageSize || 20));
+  return requestJson<PaginatedResponse<BuyerPortalAccessRecord>>(
+    `/api/backend/portal-access?${params.toString()}`
+  );
+}
+
+export function createPortalAccess(
+  payload: CreatePortalAccessPayload
+): Promise<BuyerPortalAccessRecord> {
+  return requestJson<BuyerPortalAccessRecord>("/api/backend/portal-access", {
     method: "POST",
     body: JSON.stringify(payload),
   });
 }
 
+export function updatePortalAccess(
+  id: number,
+  payload: Partial<CreatePortalAccessPayload>
+): Promise<BuyerPortalAccessRecord> {
+  return requestJson<BuyerPortalAccessRecord>(
+    `/api/backend/portal-access/${id}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export async function deletePortalAccess(id: number): Promise<void> {
+  const res = await fetch(`/api/backend/portal-access/${id}`, {
+    method: "DELETE",
+  });
+  if (!res.ok && res.status !== 204) {
+    throw new ApiError(
+      `Failed to delete portal access record (${res.status})`,
+      res.status
+    );
+  }
+}
+
+export function sendPortalAccessEmail(
+  id: number
+): Promise<SendPortalEmailResponse> {
+  return requestJson<SendPortalEmailResponse>(
+    `/api/backend/portal-access/${id}/send-email`,
+    { method: "POST" }
+  );
+}
+
+export function checkPortalAccessReply(
+  id: number
+): Promise<CheckPortalReplyResponse> {
+  return requestJson<CheckPortalReplyResponse>(
+    `/api/backend/portal-access/${id}/check-reply`,
+    { method: "POST" }
+  );
+}
+
+// Comparisons
+export function compareProducts(
+  productIds?: number[],
+  requirementId?: number | null
+): Promise<ComparisonMatrix> {
+  const payload: { product_ids?: number[]; requirement_id?: number } = {};
+  if (productIds && productIds.length >= 2) {
+    payload.product_ids = productIds;
+  }
+  if (requirementId) {
+    payload.requirement_id = requirementId;
+  }
+  return requestJson<ComparisonMatrix>("/api/backend/comparisons/compare", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function saveComparison(payload: {
+  title: string;
+  product_ids?: number[];
+  requirement_id?: number | null;
+}): Promise<SaveComparisonResponse> {
+  const body: {
+    title: string;
+    product_ids?: number[];
+    requirement_id?: number;
+  } = { title: payload.title };
+  if (payload.product_ids && payload.product_ids.length >= 2) {
+    body.product_ids = payload.product_ids;
+  }
+  if (payload.requirement_id) {
+    body.requirement_id = payload.requirement_id;
+  }
+  return requestJson<SaveComparisonResponse>("/api/backend/comparisons/save", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
 export function fetchSavedComparisons(): Promise<SavedComparisonRecord[]> {
   return requestJson<SavedComparisonRecord[]>("/api/backend/comparisons");
+}
+
+// Tenders & BOQ Sourcing
+export function fetchTenders(options?: {
+  status?: string;
+  tenderType?: string;
+  buyerPortalId?: number | null;
+  search?: string;
+  page?: number;
+  pageSize?: number;
+}): Promise<PaginatedResponse<TenderRecord>> {
+  const params = new URLSearchParams();
+  if (options?.status) params.set("status", options.status);
+  if (options?.tenderType) params.set("tender_type", options.tenderType);
+  if (options?.buyerPortalId)
+    params.set("buyer_portal", String(options.buyerPortalId));
+  if (options?.search?.trim()) params.set("search", options.search.trim());
+  params.set("page", String(options?.page || 1));
+  params.set("page_size", String(options?.pageSize || 20));
+  return requestJson<PaginatedResponse<TenderRecord>>(
+    `/api/backend/tenders?${params.toString()}`
+  );
+}
+
+export function fetchTenderDetail(tenderId: number): Promise<TenderRecord> {
+  return requestJson<TenderRecord>(`/api/backend/tenders/${tenderId}`);
+}
+
+export function createTender(
+  payload: CreateTenderPayload
+): Promise<TenderRecord> {
+  return requestJson<TenderRecord>("/api/backend/tenders", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateTender(
+  tenderId: number,
+  payload: Partial<CreateTenderPayload>
+): Promise<TenderRecord> {
+  return requestJson<TenderRecord>(`/api/backend/tenders/${tenderId}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteTender(tenderId: number): Promise<void> {
+  const res = await fetch(`/api/backend/tenders/${tenderId}`, {
+    method: "DELETE",
+  });
+  if (!res.ok && res.status !== 204) {
+    throw new ApiError(`Failed to delete tender (${res.status})`, res.status);
+  }
+}
+
+export async function uploadTenderDocuments(payload: {
+  tenderId: number;
+  docType: TenderDocType;
+  title?: string;
+  files: File[];
+}): Promise<TenderDocumentItem[]> {
+  const formData = new FormData();
+  formData.append("doc_type", payload.docType);
+  if (payload.title?.trim()) {
+    formData.append("title", payload.title.trim());
+  }
+  for (const file of payload.files) {
+    formData.append("files", file);
+  }
+
+  const res = await fetch(
+    `/api/backend/tenders/${payload.tenderId}/documents`,
+    {
+      method: "POST",
+      body: formData,
+    }
+  );
+
+  if (!res.ok) {
+    let data: unknown = null;
+    try {
+      data = await res.json();
+    } catch {
+      // ignore
+    }
+    throw new ApiError(
+      extractErrorMessage(data, `Tender document upload failed (${res.status})`),
+      res.status
+    );
+  }
+
+  return (await res.json()) as TenderDocumentItem[];
+}
+
+export function fetchCategoryRequirementTemplate(
+  categoryId: number,
+  countryId?: number | null
+): Promise<CategoryRequirementTemplate> {
+  const query = countryId ? `?country_id=${countryId}` : "";
+  return requestJson<CategoryRequirementTemplate>(
+    `/api/backend/categories/${categoryId}/requirement-template${query}`
+  );
+}
+
+export function createTenderRequirement(
+  tenderId: number,
+  payload: CreateTenderRequirementPayload
+): Promise<TenderRequirementRecord> {
+  return requestJson<TenderRequirementRecord>(
+    `/api/backend/tenders/${tenderId}/requirements`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export function updateTenderRequirement(
+  requirementId: number,
+  payload: Partial<CreateTenderRequirementPayload>
+): Promise<TenderRequirementRecord> {
+  return requestJson<TenderRequirementRecord>(
+    `/api/backend/requirements/${requirementId}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export async function deleteTenderRequirement(
+  requirementId: number
+): Promise<void> {
+  const res = await fetch(`/api/backend/requirements/${requirementId}`, {
+    method: "DELETE",
+  });
+  if (!res.ok && res.status !== 204) {
+    throw new ApiError(
+      `Failed to delete BOQ requirement (${res.status})`,
+      res.status
+    );
+  }
+}
+
+export function searchRequirementCandidates(
+  requirementId: number,
+  options?: {
+    search?: string;
+    categoryId?: number | null;
+    classificationId?: number | null;
+  }
+): Promise<CandidateSearchResponse> {
+  const params = new URLSearchParams();
+  if (options?.search?.trim()) params.set("search", options.search.trim());
+  if (options?.categoryId)
+    params.set("category_id", String(options.categoryId));
+  if (options?.classificationId)
+    params.set("classification_id", String(options.classificationId));
+  const query = params.toString() ? `?${params.toString()}` : "";
+  return requestJson<CandidateSearchResponse>(
+    `/api/backend/requirements/${requirementId}/candidate-products${query}`
+  );
+}
+
+export function addRequirementCandidate(
+  requirementId: number,
+  payload: { product: number; notes?: string }
+): Promise<CandidateProductItem> {
+  return requestJson<CandidateProductItem>(
+    `/api/backend/requirements/${requirementId}/candidates`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export function bulkAddRequirementCandidates(
+  requirementId: number,
+  payload: { product_ids: number[]; notes?: string }
+): Promise<CandidateProductItem[]> {
+  return requestJson<CandidateProductItem[]>(
+    `/api/backend/requirements/${requirementId}/candidates/bulk`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export async function removeRequirementCandidate(
+  requirementId: number,
+  productId: number
+): Promise<void> {
+  const res = await fetch(
+    `/api/backend/requirements/${requirementId}/candidates/${productId}`,
+    { method: "DELETE" }
+  );
+  if (!res.ok) {
+    let data: unknown = null;
+    try {
+      data = await res.json();
+    } catch {
+      // ignore
+    }
+    throw new ApiError(
+      extractErrorMessage(data, `Failed to remove candidate (${res.status})`),
+      res.status
+    );
+  }
+}
+
+export function quickCreateSupplierProductForRequirement(
+  requirementId: number,
+  payload: QuickCreateSupplierProductPayload
+): Promise<{
+  product_id: number;
+  product_name: string;
+  product_sku: string;
+  candidate: CandidateProductItem;
+}> {
+  return requestJson<{
+    product_id: number;
+    product_name: string;
+    product_sku: string;
+    candidate: CandidateProductItem;
+  }>(`/api/backend/requirements/${requirementId}/supplier-products`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function createRequirementSelection(
+  requirementId: number,
+  payload: {
+    product: number;
+    selected_quantity: string;
+    compliance_notes?: string;
+  }
+): Promise<{
+  selection: TenderProductSelectionItem;
+  summary: SelectionQuantitySummary;
+}> {
+  return requestJson<{
+    selection: TenderProductSelectionItem;
+    summary: SelectionQuantitySummary;
+  }>(`/api/backend/requirements/${requirementId}/selections`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateRequirementSelection(
+  selectionId: number,
+  payload: {
+    selected_quantity?: string;
+    compliance_notes?: string;
+  }
+): Promise<{
+  selection: TenderProductSelectionItem;
+  summary: SelectionQuantitySummary;
+}> {
+  return requestJson<{
+    selection: TenderProductSelectionItem;
+    summary: SelectionQuantitySummary;
+  }>(`/api/backend/selections/${selectionId}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteRequirementSelection(selectionId: number): Promise<{
+  deleted: boolean;
+  summary: SelectionQuantitySummary;
+}> {
+  return requestJson<{
+    deleted: boolean;
+    summary: SelectionQuantitySummary;
+  }>(`/api/backend/selections/${selectionId}`, {
+    method: "DELETE",
+  });
+}
+
+export function fetchTenderComplianceSheet(
+  tenderId: number
+): Promise<TenderComplianceSheet> {
+  return requestJson<TenderComplianceSheet>(
+    `/api/backend/tenders/${tenderId}/compliance-sheet`
+  );
+}
+
+export function fetchTenderResponsePackage(
+  tenderId: number
+): Promise<TenderResponsePackage> {
+  return requestJson<TenderResponsePackage>(
+    `/api/backend/tenders/${tenderId}/response-package`
+  );
 }
 
 // Exports

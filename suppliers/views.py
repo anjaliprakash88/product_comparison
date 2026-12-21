@@ -1,18 +1,9 @@
 from rest_framework.generics import ListCreateAPIView
-from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import IsAuthenticated
 
+from common.pagination import StandardResultsPagination
 from suppliers.selectors import get_active_suppliers, get_points_of_contact
 from suppliers.serializers import PointOfContactSerializer, SupplierSerializer
-
-
-# =======================================================================
-# Supplier Pagination
-# =======================================================================
-class SupplierPagination(PageNumberPagination):
-    page_size = 50
-    page_size_query_param = "page_size"
-    max_page_size = 100
 
 
 # =======================================================================
@@ -21,7 +12,7 @@ class SupplierPagination(PageNumberPagination):
 class SupplierListCreateView(ListCreateAPIView):
     permission_classes = [IsAuthenticated]
     serializer_class = SupplierSerializer
-    pagination_class = SupplierPagination
+    pagination_class = StandardResultsPagination
 
     def get_queryset(self):
         supplier_type = self.request.query_params.get("supplier_type")
@@ -35,7 +26,7 @@ class SupplierListCreateView(ListCreateAPIView):
 class PointOfContactListCreateView(ListCreateAPIView):
     permission_classes = [IsAuthenticated]
     serializer_class = PointOfContactSerializer
-    pagination_class = SupplierPagination
+    pagination_class = StandardResultsPagination
 
     def get_queryset(self):
         supplier_id = self.request.query_params.get("supplier_id")

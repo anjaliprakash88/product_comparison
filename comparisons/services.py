@@ -14,6 +14,8 @@ from common.utils import (
 )
 from comparisons.models import ComparisonItem, ProductComparison
 from products.models import Product
+from tenders.models import TenderRequirement
+from tenders.services import mark_tender_comparing
 
 
 # =======================================================================
@@ -41,10 +43,132 @@ def _format_point_of_contact(product: Product):
 
 
 # =======================================================================
+# Format Raw Specification Value Helper
+# =======================================================================
+def _format_raw_spec_value(value_text: str, value_json, unit: str = "") -> str:
+    if value_text:
+        raw = value_text.strip()
+    elif isinstance(value_json, list):
+        raw = ", ".join(map(str, value_json)).strip()
+    elif value_json is not None and value_json != "":
+        raw = str(value_json).strip()
+    else:
+        raw = ""
+
+    if not raw:
+        return ""
+    unit_suffix = f" {unit}" if unit else ""
+    return f"{raw}{unit_suffix}"
+
+
+# =======================================================================
+# Build Structured BOQ Requirement Baseline Payload
+# =======================================================================
+def build_requirement_baseline(requirement: TenderRequirement) -> dict:
+    specs = []
+    criterion_values = {
+        "Classification": (
+            requirement.classification.name
+            if requirement.classification
+            else "Any"
+        ),
+        "Delivery": display_or_default(
+            requirement.delivery_period,
+            default="Not Specified",
+        ),
+        "Warranty": display_or_default(
+            requirement.warranty,
+            default="Not Specified",
+        ),
+    }
+
+    if requirement.buyer_target_price is not None:
+        criterion_values["Unit Price"] = format_price_with_aed(
+            requirement.buyer_target_price,
+            requirement.tender.currency,
+        )
+
+    for spec in requirement.specifications.all():
+        formatted = _format_raw_spec_value(
+            spec.value_text,
+            spec.value_json,
+            spec.attribute.unit,
+        )
+        specs.append(
+            {
+                "attribute_id": spec.attribute_id,
+                "attribute": spec.attribute.name,
+                "unit": spec.attribute.unit,
+                "value_text": spec.value_text,
+                "value_json": spec.value_json,
+                "display_value": formatted or "Required",
+                "is_mandatory": spec.is_mandatory,
+            }
+        )
+        criterion_values[spec.attribute.name] = formatted or (
+            "Mandatory" if spec.is_mandatory else "Optional"
+        )
+
+    certs = [
+        {
+            "id": cert.id,
+            "approval_requirement_id": cert.approval_requirement_id,
+            "certificate_name": cert.certificate_name,
+            "is_mandatory": cert.is_mandatory,
+        }
+        for cert in requirement.certificates.all()
+    ]
+    if certs:
+        criterion_values["Certificates"] = ", ".join(
+            f"{c['certificate_name']}{' (Mandatory)' if c['is_mandatory'] else ''}"
+            for c in certs
+        )
+
+    return {
+        "id": requirement.id,
+        "tender_id": requirement.tender_id,
+        "tender_number": requirement.tender.tender_number,
+        "boq_number": requirement.boq_number,
+        "required_product_name": requirement.required_product_name,
+        "category": requirement.category.name,
+        "classification": (
+            requirement.classification.name
+            if requirement.classification
+            else None
+        ),
+        "quantity": str(requirement.quantity),
+        "uom": requirement.uom,
+        "buyer_target_price": (
+            str(requirement.buyer_target_price)
+            if requirement.buyer_target_price is not None
+            else None
+        ),
+        "currency": requirement.tender.currency,
+        "delivery_period": requirement.delivery_period,
+        "warranty": requirement.warranty,
+        "delivery_address": requirement.delivery_address,
+        "standards_notes": requirement.standards_notes,
+        "specifications": specs,
+        "certificates": certs,
+        "criterion_values": criterion_values,
+    }
+
+
+# =======================================================================
 # Validate Products for Comparison
 # =======================================================================
-def validate_products_for_comparison(product_ids):
-    unique_ids = list(dict.fromkeys(product_ids or []))
+def validate_products_for_comparison(
+    product_ids=None,
+    *,
+    requirement: TenderRequirement | None = None,
+):
+    resolved_ids = product_ids
+    if not resolved_ids and requirement is not None:
+        resolved_ids = [
+            cp.product_id for cp in requirement.candidate_products.all()
+        ]
+
+    unique_ids = list(dict.fromkeys(resolved_ids or []))
     if len(unique_ids) < 2:
         raise ValidationError("Select at least two products for comparison.")
 
@@ -80,13 +204,26 @@ def validate_products_for_comparison(product_ids):
     if len(categories) > 1:
         raise ValidationError("Selected products must belong to the same category.")
 
+    if (
+        requirement is not None
+        and ordered_products[0].category_id != requirement.category_id
+    ):
+        raise ValidationError(
+            f"Selected products belong to category '{ordered_products[0].category.name}', "
+            f"which does not match BOQ requirement category '{requirement.category.name}'."
+        )
+
     return ordered_products
 
 
 # =======================================================================
 # Build Side-by-Side Comparison Matrix & Validation Summary
 # =======================================================================
-def build_comparison_matrix(products):
+def build_comparison_matrix(
+    products,
+    *,
+    requirement: TenderRequirement | None = None,
+):
     today = timezone.now().date()
     category_id = products[0].category_id
     mandatory_reqs = list(
@@ -97,9 +234,25 @@ def build_comparison_matrix(products):
         )
     )
 
-    columns = []
+    req_mandatory_specs = []
+    req_mandatory_certs = []
     spec_names = []
+
+    if requirement is not None:
+        for rspec in requirement.specifications.all():
+            if rspec.attribute.name not in spec_names:
+                spec_names.append(rspec.attribute.name)
+            if rspec.is_mandatory:
+                req_mandatory_specs.append(rspec)
+        req_mandatory_certs = [
+            rcert
+            for rcert in requirement.certificates.all()
+            if rcert.is_mandatory
+        ]
+
+    columns = []
     product_spec_maps = {}
+    product_raw_spec_by_attr_id = {}
     product_category_attr_sets = {}
     validation_issues = []
 
@@ -110,47 +263,99 @@ def build_comparison_matrix(products):
         product_category_attr_sets[product.id] = category_attr_names
 
         spec_map = {}
+        raw_by_attr_id = {}
         for pav in product.attribute_values.all():
             attr_name = pav.attribute.name
-            raw_val = (
-                pav.value_text
-                if pav.value_text
-                else (", ".join(map(str, pav.value_json)) if isinstance(pav.value_json, list) else str(pav.value_json or ""))
+            raw_only = _format_raw_spec_value(pav.value_text, pav.value_json, "")
+            formatted_with_unit = _format_raw_spec_value(
+                pav.value_text,
+                pav.value_json,
+                pav.attribute.unit,
             )
-            unit_suffix = f" {pav.attribute.unit}" if (raw_val and pav.attribute.unit) else ""
-            spec_map[attr_name] = f"{raw_val}{unit_suffix}" if raw_val else ""
+            spec_map[attr_name] = formatted_with_unit
+            raw_by_attr_id[pav.attribute_id] = raw_only
             if attr_name not in spec_names:
                 spec_names.append(attr_name)
 
-        # Validate mandatory certificates & required specs
+        product_raw_spec_by_attr_id[product.id] = raw_by_attr_id
+
+        # Validate category mandatory certificates, BOQ certificates & BOQ specs
         product_certs = list(product.certificates.all())
+        valid_certs = [
+            c
+            for c in product_certs
+            if c.expiry_date is None or c.expiry_date >= today
+        ]
         valid_req_ids = {
             c.approval_requirement_id
-            for c in product_certs
+            for c in valid_certs
             if c.approval_requirement_id
-            and (c.expiry_date is None or c.expiry_date >= today)
         }
+        valid_cert_names = {
+            c.certificate_name.strip().lower()
+            for c in valid_certs
+            if c.certificate_name
+        }
+
         missing_mandatory = [
-            req.approval_code for req in mandatory_reqs if req.id not in valid_req_ids
+            req.approval_code
+            for req in mandatory_reqs
+            if req.id not in valid_req_ids
         ]
+        for rcert in req_mandatory_certs:
+            matched_by_id = (
+                rcert.approval_requirement_id is not None
+                and rcert.approval_requirement_id in valid_req_ids
+            )
+            matched_by_name = (
+                rcert.certificate_name.strip().lower() in valid_cert_names
+            )
+            if not matched_by_id and not matched_by_name:
+                if rcert.certificate_name not in missing_mandatory:
+                    missing_mandatory.append(rcert.certificate_name)
+
         expired_certs = [
             c.certificate_name
             for c in product_certs
             if c.expiry_date and c.expiry_date < today
         ]
 
+        spec_gaps = []
+        for rspec in req_mandatory_specs:
+            expected_raw = _format_raw_spec_value(
+                rspec.value_text,
+                rspec.value_json,
+                "",
+            )
+            actual_raw = raw_by_attr_id.get(rspec.attribute_id, "")
+            if not actual_raw:
+                spec_gaps.append(f"{rspec.attribute.name} (missing)")
+            elif (
+                expected_raw
+                and actual_raw.strip().lower() != expected_raw.strip().lower()
+            ):
+                spec_gaps.append(
+                    f"{rspec.attribute.name} ({actual_raw} != {expected_raw})"
+                )
+
+        status_parts = []
         if missing_mandatory:
-            compliance_status = f"Missing: {', '.join(missing_mandatory)}"
+            status_parts.append(f"Missing Certs: {', '.join(missing_mandatory)}")
             validation_issues.append(
                 f"{product.sku}: missing mandatory certificate(s) {', '.join(missing_mandatory)}"
             )
-        elif expired_certs:
-            compliance_status = f"Expired: {', '.join(expired_certs)}"
+        if expired_certs:
+            status_parts.append(f"Expired: {', '.join(expired_certs)}")
             validation_issues.append(
                 f"{product.sku}: expired certificate(s) {', '.join(expired_certs)}"
             )
-        else:
-            compliance_status = "Compliant"
+        if spec_gaps:
+            status_parts.append(f"BOQ Spec Deviations: {', '.join(spec_gaps)}")
+            validation_issues.append(
+                f"{product.sku}: BOQ specification deviation(s) — {', '.join(spec_gaps)}"
+            )
+
+        compliance_status = " | ".join(status_parts) if status_parts else "Compliant"
 
         price_display = format_price_with_aed(product.unit_price, product.currency)
         curr_upper = (product.currency or "USD").upper()
@@ -203,10 +408,14 @@ def build_comparison_matrix(products):
                     product.brand.name if product.brand else None
                 ),
                 "manufacturer": _format_comparison_cell(
-                    product.manufacturer.supplier_name if product.manufacturer else None
+                    product.manufacturer.supplier_name
+                    if product.manufacturer
+                    else None
                 ),
                 "distributor": _format_comparison_cell(
-                    product.distributor.supplier_name if product.distributor else None
+                    product.distributor.supplier_name
+                    if product.distributor
+                    else None
                 ),
                 "country": _format_comparison_cell(product.country_of_origin),
                 "point_of_contact": _format_point_of_contact(product),
@@ -260,7 +469,10 @@ def build_comparison_matrix(products):
             if spec_name in product_spec_maps[pid] and product_spec_maps[pid][spec_name]:
                 row_values[pid] = product_spec_maps[pid][spec_name]
             elif spec_name not in product_category_attr_sets[pid]:
-                row_values[pid] = _format_comparison_cell(None, is_not_applicable=True)
+                row_values[pid] = _format_comparison_cell(
+                    None,
+                    is_not_applicable=True,
+                )
             else:
                 row_values[pid] = _format_comparison_cell(None)
         rows.append({"criterion": spec_name, "values": row_values})
@@ -295,6 +507,15 @@ def build_comparison_matrix(products):
             },
         ]
     )
+
+    requirement_baseline = None
+    if requirement is not None:
+        requirement_baseline = build_requirement_baseline(requirement)
+        baseline_map = requirement_baseline.get("criterion_values", {})
+        for row in rows:
+            if row["criterion"] in baseline_map:
+                row["required"] = baseline_map[row["criterion"]]
+        mark_tender_comparing(requirement)
 
     usd_prices = []
     for p in products:
@@ -341,24 +562,42 @@ def build_comparison_matrix(products):
         "issues": validation_issues,
     }
 
-    return {
+    result = {
         "products": columns,
         "rows": rows,
         "validation": validation,
         "price_summary": price_summary,
     }
+    if requirement_baseline is not None:
+        result["requirement_baseline"] = requirement_baseline
+
+    return result
 
 
 # =======================================================================
 # Save Comparison Snapshot (Atomic)
 # =======================================================================
 @transaction.atomic
-def save_comparison_snapshot(*, user, title, product_ids):
-    products = validate_products_for_comparison(product_ids)
-    matrix = build_comparison_matrix(products)
+def save_comparison_snapshot(
+    *,
+    user,
+    title,
+    product_ids=None,
+    requirement: TenderRequirement | None = None,
+):
+    products = validate_products_for_comparison(
+        product_ids,
+        requirement=requirement,
+    )
+    matrix = build_comparison_matrix(
+        products,
+        requirement=requirement,
+    )
 
     comparison = ProductComparison.objects.create(
         title=title,
+        requirement=requirement,
+        requirement_baseline=matrix.get("requirement_baseline") or {},
         created_by=user,
     )
 
@@ -368,7 +607,8 @@ def save_comparison_snapshot(*, user, title, product_ids):
             product=product,
             position=index,
             snapshot={
-                row["criterion"]: row["values"][product.id] for row in matrix["rows"]
+                row["criterion"]: row["values"][product.id]
+                for row in matrix["rows"]
             },
         )
         for index, product in enumerate(products, start=1)
