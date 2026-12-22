@@ -1,14 +1,22 @@
 import mimetypes
 import os
 
+from django.db.models.deletion import ProtectedError
 from django.http import FileResponse, Http404
+from rest_framework import status
 from rest_framework.exceptions import ValidationError as DRFValidationError
-from rest_framework.generics import DestroyAPIView, GenericAPIView, ListCreateAPIView
+from rest_framework.generics import (
+    DestroyAPIView,
+    GenericAPIView,
+    ListCreateAPIView,
+    RetrieveUpdateDestroyAPIView,
+)
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
 
 from common.pagination import StandardResultsPagination
-from products.models import ProductDocument
+from products.models import ProductDocument, Product
 from products.selectors import (
     get_active_brands,
     get_active_categories,
@@ -107,6 +115,44 @@ class ProductListView(ListCreateAPIView):
             )
         except ValueError as exc:
             raise DRFValidationError({"detail": str(exc)}) from exc
+        
+
+# =======================================================================
+# Product Detail, Update & Delete API View
+# =======================================================================
+class ProductDetailView(RetrieveUpdateDestroyAPIView):
+    permission_classes = [IsAuthenticated]
+    serializer_class = ProductSerializer
+
+    def get_queryset(self):
+        return Product.objects.select_related(
+            "category",
+            "classification",
+            "brand",
+            "manufacturer",
+            "distributor",
+            "point_of_contact",
+        ).prefetch_related(
+            "attribute_values__attribute",
+            "certificates__approval_requirement__authority",
+            "documents",
+        )
+
+    def destroy(self, request, *args, **kwargs):
+        instance = self.get_object()
+        try:
+            self.perform_destroy(instance)
+        except ProtectedError:
+            return Response(
+                {
+                    "detail": (
+                        "This product cannot be deleted because it is referenced "
+                        "by saved comparisons or tender selections."
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 # =======================================================================

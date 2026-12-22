@@ -11,6 +11,8 @@ from tenders.views import (
     SelectionDetailView,
     TenderComplianceSheetView,
     TenderDetailView,
+    TenderDocumentDeleteView,
+    TenderDocumentDownloadView,
     TenderDocumentUploadView,
     TenderListCreateView,
     TenderRequirementDetailView,
@@ -20,7 +22,7 @@ from tenders.views import (
 )
 
 # =======================================================================
-# Tenders & BOQ Sourcing API URLs
+# Tenders & Procurement Workflow API URLs
 # =======================================================================
 urlpatterns = [
     path("tenders/", TenderListCreateView.as_view(), name="tender-list"),
@@ -29,6 +31,16 @@ urlpatterns = [
         "tenders/<int:pk>/documents/",
         TenderDocumentUploadView.as_view(),
         name="tender-documents",
+    ),
+    path(
+        "tenders/<int:pk>/documents/<int:doc_id>/",
+        TenderDocumentDeleteView.as_view(),
+        name="tender-document-delete",
+    ),
+    path(
+        "tenders/<int:pk>/documents/<int:doc_id>/download/",
+        TenderDocumentDownloadView.as_view(),
+        name="tender-document-download",
     ),
     path(
         "tenders/<int:pk>/requirements/",

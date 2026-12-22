@@ -9,6 +9,7 @@ import {
   ChevronRight,
   ChevronUp,
   Paperclip,
+  Pencil,
   Plus,
   Search,
   SlidersHorizontal,
@@ -42,6 +43,7 @@ interface SelectProductWorkbenchProps {
   brands: Brand[];
   selectedProducts: Product[];
   onToggleProduct: (product: Product) => void;
+  onEditProduct: (product: Product) => void;
   onRunComparison: () => void;
   onAuthExpired: () => void;
   refreshKey: number;
@@ -89,6 +91,7 @@ export function SelectProductWorkbench({
   brands,
   selectedProducts,
   onToggleProduct,
+  onEditProduct,
   onRunComparison,
   onAuthExpired,
   refreshKey,
@@ -872,6 +875,15 @@ export function SelectProductWorkbench({
                     )}
 
                     <div className="mt-4 flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onEditProduct(product)}
+                        className="btn-outline !px-2.5 !text-[10px]"
+                        title={`Edit ${product.sku}`}
+                      >
+                        <Pencil className="h-3 w-3" />
+                        Edit
+                      </button>
                       {!isSource && !isSelected && (
                         <button
                           type="button"
@@ -1052,6 +1064,14 @@ export function SelectProductWorkbench({
                           </div>
 
                           <div className="mt-5 flex gap-2">
+                            <button
+                              type="button"
+                              onClick={() => onEditProduct(product)}
+                              className="btn-outline !px-2.5 !text-[10px]"
+                              title={`Edit ${product.sku}`}
+                            >
+                              <Pencil className="h-3 w-3" />
+                            </button>
                             {!isSource && !isSelected && (
                               <button
                                 type="button"

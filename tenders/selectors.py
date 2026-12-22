@@ -21,6 +21,7 @@ def get_tender_requirements_queryset(*, tender_id: int | None = None):
             "certificates__approval_requirement",
             "candidate_products__product__manufacturer",
             "selections__product__manufacturer",
+            "selections__supplier_offer__supplier_product__supplier",
         )
         .order_by("boq_number", "id")
     )

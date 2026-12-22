@@ -1,12 +1,107 @@
 from html import escape
 
+from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.utils import timezone
 
-from google_integration.services import send_gmail_message,  fetch_latest_reply
+from google_integration.services import (
+    GmailConfigError,
+    GmailNotConnectedError,
+    GmailSendError,
+    fetch_latest_reply,
+    send_gmail_message,
+)
 from portal_access.models import BuyerPortalAccess
 
 
+# =======================================================================
+# Create Buyer Portal Access (Email Request or Direct Approved Access)
+# =======================================================================
+def create_buyer_portal_access(
+    *,
+    payload: dict,
+    mode: str = "EMAIL_REQUEST",
+    user=None,
+    send_email: bool = True,
+) -> tuple[BuyerPortalAccess, dict]:
+    now = timezone.now()
+    is_direct = mode == "DIRECT_ACCESS"
 
+    portal_url = (payload.get("portal_url") or "").strip()
+    if is_direct and not portal_url:
+        raise ValidationError(
+            {"portal_url": "Portal Access URL is required for direct access."}
+        )
+
+    submitted_docs = payload.get("submitted_documents", "")
+    if isinstance(submitted_docs, list):
+        submitted_docs = ", ".join(
+            str(x).strip() for x in submitted_docs if str(x).strip()
+        )
+
+    target_status = (
+        BuyerPortalAccess.RequestStatus.APPROVED
+        if is_direct
+        else payload.get(
+            "request_status",
+            BuyerPortalAccess.RequestStatus.REQUEST_SENT,
+        )
+    )
+    approved_at = (
+        now
+        if target_status == BuyerPortalAccess.RequestStatus.APPROVED
+        else None
+    )
+
+    with transaction.atomic():
+        record = BuyerPortalAccess(
+            country=payload.get("country", "UAE"),
+            state=payload.get("state", ""),
+            emirate=payload.get("emirate", ""),
+            buyer_company=payload["buyer_company"].strip(),
+            source_portal=payload.get(
+                "source_portal",
+                BuyerPortalAccess.SourcePortal.SAP_ARIBA,
+            ),
+            buyer_email=payload["buyer_email"].strip(),
+            submitted_documents=submitted_docs,
+            request_status=target_status,
+            portal_url=portal_url,
+            portal_username=(payload.get("portal_username") or "").strip(),
+            portal_credentials_notes=(
+                payload.get("portal_credentials_notes") or ""
+            ).strip(),
+            received_via=(payload.get("received_via") or "").strip(),
+            approved_at=approved_at,
+        )
+        record.full_clean()
+        record.save()
+
+    email_result = {
+        "email_sent": False,
+        "email_from": None,
+        "email_message_id": "",
+        "email_error": "",
+    }
+
+    if not is_direct and send_email and record.buyer_email:
+        try:
+            sent = send_buyer_portal_email(record, user=user)
+            email_result = {
+                "email_sent": True,
+                "email_from": sent["from_email"],
+                "email_message_id": sent["message_id"],
+                "email_error": "",
+            }
+        except (GmailNotConnectedError, GmailConfigError, GmailSendError) as exc:
+            email_result["email_error"] = str(exc)
+
+    return record, email_result
+
+
+# =======================================================================
+# Sync Latest Gmail Reply for Buyer Portal Access
+# =======================================================================
 def sync_portal_reply(portal: BuyerPortalAccess, user=None) -> tuple[bool, bool]:
     """
     Fetches the latest Gmail reply for a portal record and updates it.
@@ -127,4 +222,3 @@ def send_buyer_portal_email(portal: BuyerPortalAccess, user=None) -> dict:
         ]
     )
     return sent
-

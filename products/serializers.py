@@ -196,6 +196,37 @@ class ProductSerializer(serializers.ModelSerializer):
 
         return product
 
+    @transaction.atomic
+    def update(self, instance, validated_data):
+        specs_data = validated_data.pop("attribute_values", None)
+        certs_data = validated_data.pop("certificates", None)
+
+        for attr, value in validated_data.items():
+            setattr(instance, attr, value)
+        instance.save()
+
+        if specs_data is not None:
+            kept_attr_ids = []
+            for spec in specs_data:
+                attr_obj = spec["attribute"]
+                kept_attr_ids.append(attr_obj.id)
+                ProductAttributeValue.objects.update_or_create(
+                    product=instance,
+                    attribute=attr_obj,
+                    defaults={
+                        "value_text": spec.get("value_text", ""),
+                        "value_json": spec.get("value_json"),
+                    },
+                )
+            instance.attribute_values.exclude(attribute_id__in=kept_attr_ids).delete()
+
+        if certs_data is not None:
+            instance.certificates.all().delete()
+            for cert in certs_data:
+                ProductCertificate.objects.create(product=instance, **cert)
+
+        return instance
+
     def get_unit_price_usd(self, obj):
         if obj.unit_price is None:
             return None

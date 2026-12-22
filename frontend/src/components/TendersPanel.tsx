@@ -5,13 +5,10 @@ import {
   AlertCircle,
   ArrowLeft,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
+  Download,
   ExternalLink,
   FileCheck2,
-  FileText,
   Layers,
-  PackagePlus,
   Paperclip,
   Pencil,
   Plus,
@@ -24,36 +21,31 @@ import {
 } from "lucide-react";
 import {
   ApiError,
-  addRequirementCandidate,
-  bulkAddRequirementCandidates,
-  createRequirementSelection,
   createTender,
   createTenderRequirement,
   deleteRequirementSelection,
   deleteTender,
+  deleteTenderDocument,
   deleteTenderRequirement,
   fetchCategoryRequirementTemplate,
   fetchPortalAccessList,
   fetchTenderDetail,
   fetchTenderResponsePackage,
   fetchTenders,
-  quickCreateSupplierProductForRequirement,
-  removeRequirementCandidate,
-  searchRequirementCandidates,
+  getTenderDocumentDownloadUrl,
   updateRequirementSelection,
   updateTender,
   uploadTenderDocuments,
 } from "@/lib/api";
 import {
+  SUBMISSION_DOC_TYPES,
   TENDER_DOC_TYPES,
   TENDER_STATUSES,
   TENDER_TYPES,
   type BuyerPortalAccessRecord,
-  type CandidateSearchItem,
   type CategoryRequirementTemplate,
   type ProductCategory,
   type ProductClassification,
-  type Supplier,
   type TenderDocType,
   type TenderProductSelectionItem,
   type TenderRecord,
@@ -66,11 +58,10 @@ import {
 interface TendersPanelProps {
   categories: ProductCategory[];
   classifications: ProductClassification[];
-  suppliers: Supplier[];
   initialPortalFilterId?: number | null;
-  onCompareRequirement: (requirementId: number, productIds?: number[]) => void;
+  initialTenderId?: number | null;
+  onCompareRequirement: (tenderId: number, requirementId: number) => void;
   onGoToPortals: () => void;
-  onProductCreated: () => void;
   onAuthExpired: () => void;
 }
 
@@ -92,14 +83,13 @@ function tenderStatusBadgeTone(status: TenderStatus): string {
 export function TendersPanel({
   categories,
   classifications,
-  suppliers,
   initialPortalFilterId = null,
+  initialTenderId = null,
   onCompareRequirement,
   onGoToPortals,
-  onProductCreated,
   onAuthExpired,
 }: TendersPanelProps) {
-  // Buyer Portals for selector & filter
+  // Buyer Portals (Issuing Organisations & Countries)
   const [portals, setPortals] = useState<BuyerPortalAccessRecord[]>([]);
 
   // Tenders list & filters
@@ -115,9 +105,11 @@ export function TendersPanel({
     initialPortalFilterId ? String(initialPortalFilterId) : ""
   );
 
-  // Active tender detail workspace
+  // Active tender unified workspace (same 3 tabs for all tender types)
   const [activeTender, setActiveTender] = useState<TenderRecord | null>(null);
-  const [activeSubView, setActiveSubView] = useState<"boq" | "package">("boq");
+  const [activeSection, setActiveSection] = useState<
+    "documents" | "boq_sourcing" | "response_package"
+  >("boq_sourcing");
   const [responsePackage, setResponsePackage] =
     useState<TenderResponsePackage | null>(null);
   const [packageLoading, setPackageLoading] = useState(false);
@@ -127,19 +119,23 @@ export function TendersPanel({
   const [notice, setNotice] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
-  // Create Tender Form
+  // Create Tender Form (Basic Information)
   const [showCreateTender, setShowCreateTender] = useState(false);
   const [newPortalId, setNewPortalId] = useState("");
   const [newTenderNumber, setNewTenderNumber] = useState("");
   const [newTenderType, setNewTenderType] = useState<TenderType>("RFQ");
+  const [newStatus, setNewStatus] = useState<TenderStatus>("draft");
   const [newTitle, setNewTitle] = useState("");
-  const [newCurrency, setNewCurrency] = useState("AED");
   const [newIssuedDate, setNewIssuedDate] = useState("");
   const [newDeadlineDate, setNewDeadlineDate] = useState("");
-  const [newSourceMethod, setNewSourceMethod] = useState("Portal Download");
-  const [newReferenceUrl, setNewReferenceUrl] = useState("");
   const [newDescription, setNewDescription] = useState("");
   const [creatingTender, setCreatingTender] = useState(false);
+
+  // Upload Submission Document Form (inside Document Submission tab)
+  const [subDocType, setSubDocType] = useState<TenderDocType>("final_quotation");
+  const [subDocTitle, setSubDocTitle] = useState("");
+  const [subDocFiles, setSubDocFiles] = useState<File[]>([]);
+  const [uploadingSubDocs, setUploadingSubDocs] = useState(false);
 
   // Upload Tender Documents Form
   const [docType, setDocType] = useState<TenderDocType>("boq");
@@ -177,38 +173,6 @@ export function TendersPanel({
   >([]);
   const [creatingBoq, setCreatingBoq] = useState(false);
 
-  // Expanded BOQ Requirement Sourcing Drawer
-  const [expandedReqId, setExpandedReqId] = useState<number | null>(null);
-  const [catalogueSearchInput, setCatalogueSearchInput] = useState("");
-  const [catalogueResults, setCatalogueResults] = useState<
-    CandidateSearchItem[]
-  >([]);
-  const [catalogueLoading, setCatalogueLoading] = useState(false);
-  const [catalogueRefreshKey, setCatalogueRefreshKey] = useState(0);
-  const [bulkCheckedIds, setBulkCheckedIds] = useState<number[]>([]);
-  const [candidateNotes, setCandidateNotes] = useState("");
-
-  // Quick Add Supplier Product inside BOQ Sourcing
-  const [showQuickProduct, setShowQuickProduct] = useState(false);
-  const [qpName, setQpName] = useState("");
-  const [qpCode, setQpCode] = useState("");
-  const [qpSupplierId, setQpSupplierId] = useState("");
-  const [qpManufacturerName, setQpManufacturerName] = useState("");
-  const [qpModelNumber, setQpModelNumber] = useState("");
-  const [qpUnitPrice, setQpUnitPrice] = useState("");
-  const [qpCurrency, setQpCurrency] = useState("USD");
-  const [qpDeliveryDays, setQpDeliveryDays] = useState("");
-  const [qpWarranty, setQpWarranty] = useState("");
-  const [qpNotes, setQpNotes] = useState("");
-  const [creatingQuickProduct, setCreatingQuickProduct] = useState(false);
-
-  // Product Selection Quantity Allocation Form
-  const [selectingProductId, setSelectingProductId] = useState<number | null>(
-    null
-  );
-  const [allocQty, setAllocQty] = useState("");
-  const [allocNotes, setAllocNotes] = useState("");
-
   // Edit Existing Selection Inline State
   const [editingSelectionId, setEditingSelectionId] = useState<number | null>(
     null
@@ -216,16 +180,42 @@ export function TendersPanel({
   const [editSelQty, setEditSelQty] = useState("");
   const [editSelNotes, setEditSelNotes] = useState("");
 
+  // Auto-open specific tender when returning from Product Comparison ("Back to Tender")
+  useEffect(() => {
+    if (!initialTenderId) return;
+    let cancelled = false;
+    async function loadInitialTender() {
+      try {
+        const detail = await fetchTenderDetail(initialTenderId!);
+        if (!cancelled) {
+          setActiveTender(detail);
+          setActiveSection("boq_sourcing");
+        }
+      } catch (err) {
+        if (!cancelled && err instanceof ApiError && err.status === 401) {
+          onAuthExpired();
+        }
+      }
+    }
+    loadInitialTender();
+    return () => {
+      cancelled = true;
+    };
+  }, [initialTenderId, onAuthExpired]);
+
   // Load buyer portals once
   useEffect(() => {
     let cancelled = false;
-    async function loadPortals() {
+    async function loadInit() {
       try {
-        const res = await fetchPortalAccessList({ page: 1, pageSize: 100 });
+        const portalRes = await fetchPortalAccessList({
+          page: 1,
+          pageSize: 100,
+        });
         if (!cancelled) {
-          setPortals(res.results);
-          if (res.results.length > 0) {
-            setNewPortalId((prev) => prev || String(res.results[0].id));
+          setPortals(portalRes.results);
+          if (portalRes.results.length > 0) {
+            setNewPortalId((prev) => prev || String(portalRes.results[0].id));
           }
         }
       } catch (err) {
@@ -234,7 +224,7 @@ export function TendersPanel({
         }
       }
     }
-    loadPortals();
+    loadInit();
     return () => {
       cancelled = true;
     };
@@ -335,43 +325,9 @@ export function TendersPanel({
     };
   }, [showAddBoq, reqCategoryId, onAuthExpired]);
 
-  // Load catalogue candidates when a BOQ requirement sourcing drawer is open
+  // Load compliance & response package when switching to "response_package" section
   useEffect(() => {
-    if (!expandedReqId) return;
-    const reqId = expandedReqId;
-    let cancelled = false;
-    async function loadCandidates() {
-      setCatalogueLoading(true);
-      try {
-        const res = await searchRequirementCandidates(reqId, {
-          search: catalogueSearchInput || undefined,
-        });
-        if (!cancelled) {
-          setCatalogueResults(res.results);
-        }
-      } catch (err) {
-        if (!cancelled && err instanceof ApiError && err.status === 401) {
-          onAuthExpired();
-        }
-      } finally {
-        if (!cancelled) setCatalogueLoading(false);
-      }
-    }
-    const timer = setTimeout(loadCandidates, 200);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [
-    expandedReqId,
-    catalogueSearchInput,
-    catalogueRefreshKey,
-    onAuthExpired,
-  ]);
-
-  // Load compliance & response package when switching to "package" sub-view
-  useEffect(() => {
-    if (!activeTender || activeSubView !== "package") return;
+    if (!activeTender || activeSection !== "response_package") return;
     const tenderId = activeTender.id;
     let cancelled = false;
     async function loadPackage() {
@@ -398,14 +354,30 @@ export function TendersPanel({
     return () => {
       cancelled = true;
     };
-  }, [activeTender, activeSubView, onAuthExpired]);
+  }, [activeTender, activeSection, onAuthExpired]);
+
+  function resetCreateTenderForm() {
+    setNewTenderType("RFQ");
+    setNewStatus("draft");
+    setNewTenderNumber("");
+    setNewTitle("");
+    setNewIssuedDate("");
+    setNewDeadlineDate("");
+    setNewDescription("");
+  }
+
+  function openTenderWorkspace(tender: TenderRecord) {
+    setActiveTender(tender);
+    setShowAddBoq(false);
+    setDocType("specification");
+    setActiveSection("boq_sourcing");
+  }
 
   async function refreshActiveTender(tenderId: number) {
     try {
       const fresh = await fetchTenderDetail(tenderId);
       setActiveTender(fresh);
       setListRefreshKey((k) => k + 1);
-      setCatalogueRefreshKey((k) => k + 1);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         onAuthExpired();
@@ -425,26 +397,17 @@ export function TendersPanel({
         tender_number: newTenderNumber.trim(),
         tender_type: newTenderType,
         title: newTitle.trim(),
-        currency: newCurrency,
+        status: newStatus,
         issued_date: newIssuedDate || null,
         deadline_date: newDeadlineDate || null,
-        source_method: newSourceMethod.trim() || "Manual Entry",
-        reference_url: newReferenceUrl.trim(),
         description: newDescription.trim(),
       });
-      setNewTenderNumber("");
-      setNewTitle("");
-      setNewIssuedDate("");
-      setNewDeadlineDate("");
-      setNewReferenceUrl("");
-      setNewDescription("");
+      resetCreateTenderForm();
       setShowCreateTender(false);
-      setActiveTender(created);
-      setActiveSubView("boq");
-      setShowAddBoq(true);
+      openTenderWorkspace(created);
       setListRefreshKey((k) => k + 1);
       setNotice(
-        `Tender ${created.tender_number} created. Add BOQ line items and supporting documents below.`
+        `Tender ${created.tender_number} (${created.tender_type}) created.`
       );
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
@@ -458,6 +421,14 @@ export function TendersPanel({
   }
 
   async function handleStatusChange(tender: TenderRecord, next: TenderStatus) {
+    if (
+      next === "submitted" &&
+      !window.confirm(
+        `Confirm that the response for ${tender.tender_number} has actually been submitted to ${tender.buyer_company}?`
+      )
+    ) {
+      return;
+    }
     setBusyKey(`status-${tender.id}`);
     setError(null);
     try {
@@ -474,6 +445,58 @@ export function TendersPanel({
       }
       setError(
         err instanceof Error ? err.message : "Failed to update tender status."
+      );
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function handleUploadSubmissionDocs(e: FormEvent) {
+    e.preventDefault();
+    if (!activeTender || subDocFiles.length === 0) return;
+    setUploadingSubDocs(true);
+    setError(null);
+    try {
+      await uploadTenderDocuments({
+        tenderId: activeTender.id,
+        docType: subDocType,
+        title: subDocTitle,
+        files: subDocFiles,
+      });
+      setSubDocTitle("");
+      setSubDocFiles([]);
+      await refreshActiveTender(activeTender.id);
+      setNotice("Submission document(s) attached.");
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        onAuthExpired();
+        return;
+      }
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Failed to upload submission documents."
+      );
+    } finally {
+      setUploadingSubDocs(false);
+    }
+  }
+
+  async function handleDeleteDocument(docId: number) {
+    if (!activeTender) return;
+    if (!window.confirm("Delete this uploaded tender document?")) return;
+    setBusyKey(`del-doc-${docId}`);
+    setError(null);
+    try {
+      await deleteTenderDocument(activeTender.id, docId);
+      await refreshActiveTender(activeTender.id);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        onAuthExpired();
+        return;
+      }
+      setError(
+        err instanceof Error ? err.message : "Failed to delete document."
       );
     } finally {
       setBusyKey(null);
@@ -622,9 +645,10 @@ export function TendersPanel({
       setReqStandardsNotes("");
       setCustomCerts([]);
       setShowAddBoq(false);
-      setExpandedReqId(createdReq.id);
       await refreshActiveTender(activeTender.id);
-      setNotice(`BOQ ${createdReq.boq_number} added. Shortlist candidates below.`);
+      setNotice(
+        `BOQ ${createdReq.boq_number} added. Click "Compare Products" to evaluate catalogue products against this requirement.`
+      );
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         onAuthExpired();
@@ -647,7 +671,6 @@ export function TendersPanel({
     setError(null);
     try {
       await deleteTenderRequirement(req.id);
-      if (expandedReqId === req.id) setExpandedReqId(null);
       await refreshActiveTender(activeTender.id);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
@@ -656,165 +679,6 @@ export function TendersPanel({
       }
       setError(
         err instanceof Error ? err.message : "Failed to delete BOQ item."
-      );
-    } finally {
-      setBusyKey(null);
-    }
-  }
-
-  async function handleAddSingleCandidate(
-    reqId: number,
-    productId: number
-  ) {
-    if (!activeTender) return;
-    setBusyKey(`cand-${productId}`);
-    setError(null);
-    try {
-      await addRequirementCandidate(reqId, {
-        product: productId,
-        notes: candidateNotes.trim(),
-      });
-      await refreshActiveTender(activeTender.id);
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) {
-        onAuthExpired();
-        return;
-      }
-      setError(
-        err instanceof Error ? err.message : "Failed to shortlist product."
-      );
-    } finally {
-      setBusyKey(null);
-    }
-  }
-
-  async function handleBulkShortlist(reqId: number) {
-    if (!activeTender || bulkCheckedIds.length === 0) return;
-    setBusyKey(`bulk-${reqId}`);
-    setError(null);
-    try {
-      await bulkAddRequirementCandidates(reqId, {
-        product_ids: bulkCheckedIds,
-        notes: candidateNotes.trim(),
-      });
-      setBulkCheckedIds([]);
-      setCandidateNotes("");
-      await refreshActiveTender(activeTender.id);
-      setNotice("Selected catalogue products shortlisted as BOQ candidates.");
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) {
-        onAuthExpired();
-        return;
-      }
-      setError(
-        err instanceof Error ? err.message : "Failed to bulk shortlist products."
-      );
-    } finally {
-      setBusyKey(null);
-    }
-  }
-
-  async function handleRemoveCandidate(reqId: number, productId: number) {
-    if (!activeTender) return;
-    setBusyKey(`rm-cand-${productId}`);
-    setError(null);
-    try {
-      await removeRequirementCandidate(reqId, productId);
-      await refreshActiveTender(activeTender.id);
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) {
-        onAuthExpired();
-        return;
-      }
-      setError(
-        err instanceof Error ? err.message : "Failed to remove candidate."
-      );
-    } finally {
-      setBusyKey(null);
-    }
-  }
-
-  async function handleQuickCreateProduct(e: FormEvent, reqId: number) {
-    e.preventDefault();
-    if (!activeTender || !qpName.trim() || !qpCode.trim()) return;
-    setCreatingQuickProduct(true);
-    setError(null);
-    try {
-      const res = await quickCreateSupplierProductForRequirement(reqId, {
-        product_name: qpName.trim(),
-        product_code: qpCode.trim(),
-        supplier_id: qpSupplierId ? Number(qpSupplierId) : null,
-        manufacturer_name: qpManufacturerName.trim(),
-        model_number: qpModelNumber.trim(),
-        unit_price: qpUnitPrice.trim() || null,
-        currency: qpCurrency,
-        delivery_days: qpDeliveryDays ? Number(qpDeliveryDays) : null,
-        warranty_period: qpWarranty.trim(),
-        notes: qpNotes.trim(),
-      });
-      setQpName("");
-      setQpCode("");
-      setQpSupplierId("");
-      setQpManufacturerName("");
-      setQpModelNumber("");
-      setQpUnitPrice("");
-      setQpDeliveryDays("");
-      setQpWarranty("");
-      setQpNotes("");
-      setShowQuickProduct(false);
-      onProductCreated();
-      await refreshActiveTender(activeTender.id);
-      setNotice(
-        `Product ${res.product_sku} created in catalogue and shortlisted for BOQ.`
-      );
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) {
-        onAuthExpired();
-        return;
-      }
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Failed to create supplier product."
-      );
-    } finally {
-      setCreatingQuickProduct(false);
-    }
-  }
-
-  function openSelectProductForm(
-    req: TenderRequirementRecord,
-    productId: number
-  ) {
-    setSelectingProductId(productId);
-    const rem = req.selection_summary?.remaining_quantity ?? req.quantity;
-    setAllocQty(Number(rem) > 0 ? rem : req.quantity);
-    setAllocNotes("");
-  }
-
-  async function handleConfirmSelection(e: FormEvent, reqId: number) {
-    e.preventDefault();
-    if (!activeTender || !selectingProductId || !allocQty.trim()) return;
-    setBusyKey(`sel-create-${reqId}`);
-    setError(null);
-    try {
-      await createRequirementSelection(reqId, {
-        product: selectingProductId,
-        selected_quantity: allocQty.trim(),
-        compliance_notes: allocNotes.trim(),
-      });
-      setSelectingProductId(null);
-      setAllocQty("");
-      setAllocNotes("");
-      await refreshActiveTender(activeTender.id);
-      setNotice("Product allocated to BOQ requirement.");
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) {
-        onAuthExpired();
-        return;
-      }
-      setError(
-        err instanceof Error ? err.message : "Failed to select product."
       );
     } finally {
       setBusyKey(null);
@@ -873,7 +737,7 @@ export function TendersPanel({
   }
 
   // =====================================================================
-  // Active Tender Detail Workspace View
+  // Active Tender Unified Workspace View (Same for All Tender Types)
   // =====================================================================
   if (activeTender) {
     const totalBoqs = activeTender.requirements.length;
@@ -890,7 +754,6 @@ export function TendersPanel({
               type="button"
               onClick={() => {
                 setActiveTender(null);
-                setExpandedReqId(null);
                 setShowAddBoq(false);
               }}
               className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.14em] text-muted hover:text-ink"
@@ -903,7 +766,12 @@ export function TendersPanel({
               <span className="font-mono text-xs text-gold-dark font-semibold">
                 {activeTender.tender_number}
               </span>
-              <span className="tag">{activeTender.tender_type}</span>
+              <span className="tag">
+                {activeTender.tender_type}
+                {activeTender.tender_type_display
+                  ? ` · ${activeTender.tender_type_display}`
+                  : ""}
+              </span>
               <span
                 className={`inline-flex items-center rounded-sm border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.1em] ${tenderStatusBadgeTone(
                   activeTender.status
@@ -911,39 +779,34 @@ export function TendersPanel({
               >
                 {activeTender.status_display ?? activeTender.status}
               </span>
-              <span className="tag">
-                {fullyMappedBoqs} / {totalBoqs} BOQ Mapped
-              </span>
+              {totalBoqs > 0 && (
+                <span className="tag">
+                  {fullyMappedBoqs} / {totalBoqs} BOQ Mapped
+                </span>
+              )}
             </div>
 
             <h1 className="page-title">{activeTender.title}</h1>
             <p className="text-xs sm:text-sm text-ink-soft">
-              Buyer:{" "}
+              Issuing Organisation:{" "}
               <span className="font-medium text-ink">
                 {activeTender.buyer_company}
-              </span>{" "}
-              · Currency: {activeTender.currency}
+              </span>
+              {activeTender.buyer_location
+                ? ` (${activeTender.buyer_location})`
+                : activeTender.buyer_country
+                  ? ` (${activeTender.buyer_country})`
+                  : ""}
+              {activeTender.issued_date
+                ? ` · Issued: ${activeTender.issued_date}`
+                : ""}
               {activeTender.deadline_date
                 ? ` · Deadline: ${activeTender.deadline_date}`
                 : ""}
-              {activeTender.reference_url && (
-                <>
-                  {" "}
-                  ·{" "}
-                  <a
-                    href={activeTender.reference_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 text-gold-dark hover:underline"
-                  >
-                    Portal Link <ExternalLink className="h-3 w-3" />
-                  </a>
-                </>
-              )}
             </p>
           </div>
 
-          {/* Workflow Status Selector & Actions */}
+          {/* Common Workflow Status Selector & Refresh */}
           <div className="flex flex-wrap items-center gap-2">
             <select
               value={activeTender.status}
@@ -972,31 +835,6 @@ export function TendersPanel({
           </div>
         </div>
 
-        {/* Lifecycle Progress Strip */}
-        <div className="card grid grid-cols-2 gap-2 bg-parchment/50 p-3 sm:grid-cols-6">
-          {TENDER_STATUSES.map((stage, index) => {
-            const currentIdx = TENDER_STATUSES.findIndex(
-              (s) => s.value === activeTender.status
-            );
-            const isCurrent = stage.value === activeTender.status;
-            const isDone = index < currentIdx;
-            return (
-              <div
-                key={stage.value}
-                className={`rounded-sm border px-2.5 py-2 text-center text-[10px] font-semibold uppercase tracking-[0.12em] ${
-                  isCurrent
-                    ? "border-gold bg-navy text-ivory"
-                    : isDone
-                      ? "border-forest/30 bg-forest-soft text-forest"
-                      : "border-line bg-paper text-muted"
-                }`}
-              >
-                {index + 1}. {stage.label}
-              </div>
-            );
-          })}
-        </div>
-
         {error && (
           <div className="flex items-start gap-2 rounded-sm border border-burgundy/30 bg-burgundy-soft p-3 text-sm text-burgundy">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -1020,126 +858,173 @@ export function TendersPanel({
           </div>
         )}
 
-        {/* Workspace Sub-Navigation */}
+        {/* Unified Workspace Tabs (Identical for All Tender Types) */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3">
-          <div className="inline-flex rounded-sm border border-line bg-paper p-0.5">
+          <div className="flex flex-wrap rounded-sm border border-line bg-paper p-0.5 gap-0.5">
             <button
               type="button"
-              onClick={() => setActiveSubView("boq")}
-              className={`inline-flex cursor-pointer items-center gap-2 rounded-sm px-3.5 py-2 text-[11px] font-semibold uppercase tracking-[0.13em] transition ${
-                activeSubView === "boq"
+              onClick={() => setActiveSection("documents")}
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-sm px-3 py-2 text-[11px] font-semibold uppercase tracking-[0.12em] transition ${
+                activeSection === "documents"
+                  ? "bg-navy text-ivory"
+                  : "text-ink-soft hover:text-ink"
+              }`}
+            >
+              <Paperclip className="h-3.5 w-3.5" />
+              Tender Documents ({activeTender.documents.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveSection("boq_sourcing")}
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-sm px-3 py-2 text-[11px] font-semibold uppercase tracking-[0.12em] transition ${
+                activeSection === "boq_sourcing"
                   ? "bg-navy text-ivory"
                   : "text-ink-soft hover:text-ink"
               }`}
             >
               <Layers className="h-3.5 w-3.5" />
-              BOQ & Sourcing ({totalBoqs})
+              BOQ &amp; Selection ({totalBoqs})
             </button>
             <button
               type="button"
-              onClick={() => setActiveSubView("package")}
-              className={`inline-flex cursor-pointer items-center gap-2 rounded-sm px-3.5 py-2 text-[11px] font-semibold uppercase tracking-[0.13em] transition ${
-                activeSubView === "package"
+              onClick={() => setActiveSection("response_package")}
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-sm px-3 py-2 text-[11px] font-semibold uppercase tracking-[0.12em] transition ${
+                activeSection === "response_package"
                   ? "bg-navy text-ivory"
                   : "text-ink-soft hover:text-ink"
               }`}
             >
               <FileCheck2 className="h-3.5 w-3.5" />
-              Compliance & Response Package
+              Submission
             </button>
           </div>
 
-          {activeSubView === "boq" && (
+          {activeSection === "boq_sourcing" && (
             <button
               type="button"
               onClick={() => setShowAddBoq((v) => !v)}
               className="btn-gold w-full sm:w-auto"
             >
               <Plus className="h-3.5 w-3.5" />
-              {showAddBoq ? "Close BOQ Form" : "Add BOQ Line Item"}
+              {showAddBoq ? "Close BOQ Form" : "Add BOQ Requirement"}
             </button>
           )}
         </div>
 
-        {/* SUB-VIEW 1: BOQ & SOURCING */}
-        {activeSubView === "boq" && (
-          <div className="space-y-6">
-            {/* Supporting Tender Documents Card */}
-            <div className="card p-4 sm:p-5 space-y-4">
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                  <p className="eyebrow">Tender Attachments</p>
-                  <h3 className="section-title">
-                    BOQ, Specifications & Terms ({activeTender.documents.length})
-                  </h3>
-                </div>
-              </div>
+        {/* TAB 1: TENDER DOCUMENTS */}
+        {activeSection === "documents" && (
+          <div className="card p-5 sm:p-6 space-y-5">
+            <div>
+              <h3 className="section-title mt-0.5">
+                Tender Documents ({activeTender.documents.length})
+              </h3>
+            </div>
 
-              {activeTender.documents.length > 0 && (
-                <div className="flex flex-wrap gap-2">
-                  {activeTender.documents.map((doc) => (
+            {activeTender.documents.length === 0 ? (
+              <p className="rounded-sm border border-dashed border-line-strong bg-parchment/30 p-4 text-xs text-muted">
+                No tender documents uploaded yet. Select a document type below
+                and upload one or more files.
+              </p>
+            ) : (
+              <div className="divide-y divide-line rounded-sm border border-line bg-paper">
+                {activeTender.documents.map((doc) => (
+                  <div
+                    key={doc.id}
+                    className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs"
+                  >
                     <a
-                      key={doc.id}
-                      href={doc.file}
+                      href={getTenderDocumentDownloadUrl(
+                        activeTender.id,
+                        doc.id
+                      )}
                       target="_blank"
                       rel="noreferrer"
-                      className="inline-flex items-center gap-1.5 rounded-sm border border-line bg-parchment px-2.5 py-1 text-xs text-ink hover:border-gold hover:text-gold-dark"
+                      className="inline-flex items-center gap-2 text-ink hover:text-gold-dark"
                     >
-                      <Paperclip className="h-3 w-3 text-gold-dark" />
+                      <Paperclip className="h-3.5 w-3.5 text-gold-dark" />
                       <span className="font-medium">
                         {doc.title || "Document"}
                       </span>
-                      <span className="text-[10px] text-muted">
-                        ({doc.doc_type_display ?? doc.doc_type})
+                      <span className="tag">
+                        {doc.doc_type_display ?? doc.doc_type}
                       </span>
                     </a>
-                  ))}
-                </div>
-              )}
+                    <div className="flex items-center gap-2">
+                      <a
+                        href={getTenderDocumentDownloadUrl(
+                          activeTender.id,
+                          doc.id
+                        )}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="btn-outline !px-2.5 !py-1"
+                        title="View / Download"
+                      >
+                        <Download className="h-3 w-3" />
+                        Download
+                      </a>
+                      <button
+                        type="button"
+                        disabled={busyKey === `del-doc-${doc.id}`}
+                        onClick={() => handleDeleteDocument(doc.id)}
+                        className="cursor-pointer p-1 text-muted hover:text-burgundy"
+                        title="Delete document"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
 
-              <form
-                onSubmit={handleUploadDocs}
-                className="grid grid-cols-1 gap-3 border-t border-line pt-3.5 sm:grid-cols-4"
+            <form
+              onSubmit={handleUploadDocs}
+              className="grid grid-cols-1 gap-3 border-t border-line pt-4 sm:grid-cols-4"
+            >
+              <select
+                value={docType}
+                onChange={(e) => setDocType(e.target.value as TenderDocType)}
+                className="input"
               >
-                <select
-                  value={docType}
-                  onChange={(e) => setDocType(e.target.value as TenderDocType)}
-                  className="input"
-                >
-                  {TENDER_DOC_TYPES.map((dt) => (
-                    <option key={dt.value} value={dt.value}>
-                      {dt.label}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="text"
-                  value={docTitle}
-                  onChange={(e) => setDocTitle(e.target.value)}
-                  placeholder="Optional document title"
-                  className="input"
-                />
-                <input
-                  type="file"
-                  multiple
-                  onChange={(e) =>
-                    setDocFiles(
-                      e.target.files ? Array.from(e.target.files) : []
-                    )
-                  }
-                  className="input text-xs file:mr-2 file:rounded-sm file:border-0 file:bg-parchment file:px-2 file:py-1 file:text-xs file:font-medium"
-                />
-                <button
-                  type="submit"
-                  disabled={uploadingDocs || docFiles.length === 0}
-                  className="btn-outline"
-                >
-                  <Upload className="h-3.5 w-3.5" />
-                  {uploadingDocs ? "Uploading…" : "Upload File(s)"}
-                </button>
-              </form>
-            </div>
+                {TENDER_DOC_TYPES.map((dt) => (
+                  <option key={dt.value} value={dt.value}>
+                    {dt.label}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="text"
+                value={docTitle}
+                onChange={(e) => setDocTitle(e.target.value)}
+                placeholder="Optional document title"
+                className="input"
+              />
+              <input
+                type="file"
+                multiple
+                onChange={(e) =>
+                  setDocFiles(
+                    e.target.files ? Array.from(e.target.files) : []
+                  )
+                }
+                className="input text-xs file:mr-2 file:rounded-sm file:border-0 file:bg-parchment file:px-2 file:py-1 file:text-xs file:font-medium"
+              />
+              <button
+                type="submit"
+                disabled={uploadingDocs || docFiles.length === 0}
+                className="btn-primary"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                {uploadingDocs ? "Uploading…" : "Upload File(s)"}
+              </button>
+            </form>
+          </div>
+        )}
 
+        {/* TAB 2: TENDER REQUIREMENTS (OPTIONAL BOQ), COMPARISON & PRODUCT SELECTION */}
+        {activeSection === "boq_sourcing" && (
+          <div className="space-y-6">
             {/* Add BOQ Line Item Form */}
             {showAddBoq && (
               <form
@@ -1543,9 +1428,9 @@ export function TendersPanel({
                 <span className="gold-rule mx-auto block" />
                 <h3 className="section-title mt-5">No BOQ line items yet</h3>
                 <p className="mx-auto mt-1.5 max-w-md text-sm text-ink-soft">
-                  Add BOQ line items from the buyer&apos;s tender document to
-                  shortlist products, compare technical compliance, and allocate
-                  quantities.
+                  Add BOQ line items from the buyer&apos;s tender document, then
+                  click Compare Products to evaluate active catalogue products
+                  against each requirement.
                 </p>
                 <button
                   type="button"
@@ -1559,7 +1444,6 @@ export function TendersPanel({
             ) : (
               <div className="space-y-4">
                 {activeTender.requirements.map((req) => {
-                  const isExpanded = expandedReqId === req.id;
                   const summary = req.selection_summary;
                   const isFullyMapped = Boolean(summary?.is_fully_mapped);
                   const isPartiallyMapped = Boolean(
@@ -1568,8 +1452,8 @@ export function TendersPanel({
 
                   return (
                     <div key={req.id} className="card overflow-hidden">
-                      {/* BOQ Summary Header */}
-                      <div className="flex flex-col gap-3 p-4 sm:p-5 lg:flex-row lg:items-center lg:justify-between">
+                      {/* BOQ Requirement Header & Compare Action */}
+                      <div className="flex flex-col gap-3 p-4 sm:p-5 lg:flex-row lg:items-start lg:justify-between">
                         <div className="space-y-1.5">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="rounded-sm bg-navy px-2 py-0.5 font-mono text-xs font-semibold text-ivory">
@@ -1595,14 +1479,9 @@ export function TendersPanel({
                               {isFullyMapped
                                 ? `Mapped (${summary?.selected_quantity} / ${req.quantity} ${req.uom})`
                                 : isPartiallyMapped
-                                  ? `Partial (${summary?.selected_quantity} / ${req.quantity} ${req.uom})`
+                                  ? `Partially Mapped (${summary?.selected_quantity} / ${req.quantity} ${req.uom})`
                                   : `Unmapped (0 / ${req.quantity} ${req.uom})`}
                             </span>
-                            {summary?.is_split && (
-                              <span className="tag !border-gold/40 !bg-gold-soft !text-gold-dark">
-                                Split Selection
-                              </span>
-                            )}
                           </div>
 
                           <h3 className="font-serif text-lg text-ink">
@@ -1618,8 +1497,11 @@ export function TendersPanel({
                             </span>
                             {req.buyer_target_price && (
                               <span>
-                                Target: {activeTender.currency}{" "}
-                                {req.buyer_target_price}
+                                Buyer Target Price:{" "}
+                                <strong className="text-ink">
+                                  {activeTender.currency}{" "}
+                                  {req.buyer_target_price}
+                                </strong>
                               </span>
                             )}
                             {req.delivery_period && (
@@ -1628,12 +1510,12 @@ export function TendersPanel({
                             {req.warranty && (
                               <span>Warranty: {req.warranty}</span>
                             )}
-                            <span>
-                              Shortlisted: {req.candidate_products.length}
-                            </span>
+                            {req.delivery_address && (
+                              <span>Location: {req.delivery_address}</span>
+                            )}
                           </div>
 
-                          {/* Required Specs & Certs Pills */}
+                          {/* Technical Specifications & Required Certificates */}
                           {(req.specifications.length > 0 ||
                             req.certificates.length > 0) && (
                             <div className="flex flex-wrap gap-1.5 pt-1">
@@ -1659,48 +1541,25 @@ export function TendersPanel({
                               ))}
                             </div>
                           )}
+
+                          {req.standards_notes && (
+                            <p className="text-xs text-muted pt-0.5">
+                              Standards: {req.standards_notes}
+                            </p>
+                          )}
                         </div>
 
-                        {/* BOQ Row Actions */}
-                        <div className="flex flex-wrap items-center gap-2">
-                          {req.candidate_products.length >= 2 && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onCompareRequirement(
-                                  req.id,
-                                  req.candidate_products.map((c) => c.product)
-                                )
-                              }
-                              className="btn-gold flex-1 sm:flex-initial"
-                            >
-                              <Scale className="h-3.5 w-3.5" />
-                              Compare ({req.candidate_products.length})
-                            </button>
-                          )}
-
+                        {/* BOQ Row Actions: Compare Products + Delete */}
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
                           <button
                             type="button"
-                            onClick={() => {
-                              setExpandedReqId(isExpanded ? null : req.id);
-                              setCatalogueSearchInput("");
-                              setBulkCheckedIds([]);
-                              setSelectingProductId(null);
-                              setShowQuickProduct(false);
-                            }}
-                            className="btn-primary flex-1 sm:flex-initial"
+                            onClick={() =>
+                              onCompareRequirement(activeTender.id, req.id)
+                            }
+                            className="btn-gold flex-1 sm:flex-initial"
                           >
-                            {isExpanded ? (
-                              <>
-                                <ChevronUp className="h-3.5 w-3.5" />
-                                Hide Sourcing
-                              </>
-                            ) : (
-                              <>
-                                <ChevronDown className="h-3.5 w-3.5" />
-                                Source & Select
-                              </>
-                            )}
+                            <Scale className="h-3.5 w-3.5" />
+                            Compare Products
                           </button>
 
                           <button
@@ -1715,606 +1574,140 @@ export function TendersPanel({
                         </div>
                       </div>
 
-                      {/* Expanded Sourcing, Shortlist & Split Selection Drawer */}
-                      {isExpanded && (
-                        <div className="border-t border-line bg-parchment/30 p-4 sm:p-5 space-y-6">
-                          {/* 1. Final Selected Products & Quantity Split */}
-                          <div className="space-y-2.5">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <p className="eyebrow !text-forest">
-                                Step 5 · Selected Product Allocations (
-                                {summary?.selected_quantity ?? "0"} /{" "}
-                                {req.quantity} {req.uom})
-                              </p>
-                              <span className="text-xs text-ink-soft">
-                                Remaining:{" "}
-                                <strong className="text-ink">
-                                  {summary?.remaining_quantity ?? req.quantity}{" "}
-                                  {req.uom}
-                                </strong>
-                              </span>
-                            </div>
+                      {/* Selected Products & Allocated Quantities */}
+                      <div className="border-t border-line bg-parchment/30 px-4 py-3.5 sm:px-5 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="eyebrow">
+                            Selected ({summary?.selected_quantity ?? "0"}{" "}
+                            / {req.quantity} {req.uom})
+                          </p>
+                          <span className="text-xs text-ink-soft">
+                            Remaining:{" "}
+                            <strong className="text-ink">
+                              {summary?.remaining_quantity ?? req.quantity}{" "}
+                              {req.uom}
+                            </strong>
+                          </span>
+                        </div>
 
-                            {req.selections.length === 0 ? (
-                              <p className="rounded-sm border border-dashed border-line-strong bg-paper px-3.5 py-3 text-xs text-muted">
-                                No product selected yet. Click &ldquo;Select
-                                Qty&rdquo; on a shortlisted candidate below to
-                                allocate full or split BOQ quantities.
-                              </p>
-                            ) : (
-                              <div className="space-y-2">
-                                {req.selections.map((sel) => (
-                                  <div
-                                    key={sel.id}
-                                    className="rounded-sm border border-forest/30 bg-paper p-3 text-xs"
+                        {req.selections.length === 0 ? (
+                          <p className="text-xs text-muted">
+                            No product selected yet.
+                          </p>
+                        ) : (
+                          <div className="space-y-2">
+                            {req.selections.map((sel) => (
+                              <div
+                                key={sel.id}
+                                className="rounded-sm border border-forest/30 bg-paper p-3 text-xs"
+                              >
+                                {editingSelectionId === sel.id ? (
+                                  <form
+                                    onSubmit={(e) =>
+                                      handleUpdateSelection(e, sel.id)
+                                    }
+                                    className="flex flex-col gap-2 sm:flex-row sm:items-center"
                                   >
-                                    {editingSelectionId === sel.id ? (
-                                      <form
-                                        onSubmit={(e) =>
-                                          handleUpdateSelection(e, sel.id)
-                                        }
-                                        className="flex flex-col gap-2 sm:flex-row sm:items-center"
-                                      >
-                                        <span className="font-mono font-semibold text-ink">
-                                          {sel.product_sku}
-                                        </span>
-                                        <input
-                                          type="number"
-                                          step="0.01"
-                                          min="0.01"
-                                          required
-                                          value={editSelQty}
-                                          onChange={(e) =>
-                                            setEditSelQty(e.target.value)
-                                          }
-                                          className="input sm:!w-32 text-xs"
-                                        />
-                                        <input
-                                          type="text"
-                                          value={editSelNotes}
-                                          onChange={(e) =>
-                                            setEditSelNotes(e.target.value)
-                                          }
-                                          placeholder="Compliance notes"
-                                          className="input flex-1 text-xs"
-                                        />
-                                        <div className="flex gap-1.5">
-                                          <button
-                                            type="submit"
-                                            disabled={
-                                              busyKey === `sel-upd-${sel.id}`
-                                            }
-                                            className="btn-primary !py-1.5"
-                                          >
-                                            Save
-                                          </button>
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              setEditingSelectionId(null)
-                                            }
-                                            className="btn-outline !py-1.5"
-                                          >
-                                            Cancel
-                                          </button>
-                                        </div>
-                                      </form>
-                                    ) : (
-                                      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                                        <div>
-                                          <span className="font-mono font-semibold text-forest">
-                                            {sel.product_sku}
-                                          </span>{" "}
-                                          —{" "}
-                                          <span className="font-medium text-ink">
-                                            {sel.product_name}
-                                          </span>
-                                          <span className="ml-2 rounded-sm bg-forest-soft px-2 py-0.5 font-semibold text-forest">
-                                            {sel.selected_quantity} {req.uom}
-                                          </span>
-                                          {sel.compliance_notes && (
-                                            <p className="mt-1 text-ink-soft">
-                                              Notes: {sel.compliance_notes}
-                                            </p>
-                                          )}
-                                        </div>
-                                        <div className="flex items-center gap-1.5">
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              startEditSelection(sel)
-                                            }
-                                            className="btn-outline !px-2.5 !py-1"
-                                          >
-                                            <Pencil className="h-3 w-3" />
-                                            Edit
-                                          </button>
-                                          <button
-                                            type="button"
-                                            disabled={
-                                              busyKey === `sel-del-${sel.id}`
-                                            }
-                                            onClick={() =>
-                                              handleDeleteSelection(sel.id)
-                                            }
-                                            className="btn-outline !px-2.5 !py-1 hover:!border-burgundy hover:!text-burgundy"
-                                          >
-                                            <Trash2 className="h-3 w-3" />
-                                          </button>
-                                        </div>
-                                      </div>
-                                    )}
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-
-                          {/* 2. Shortlisted Candidates + Compare Trigger */}
-                          <div className="space-y-2.5">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <p className="eyebrow">
-                                Step 3 & 4 · Shortlisted Candidates (
-                                {req.candidate_products.length})
-                              </p>
-                              {req.candidate_products.length >= 2 && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    onCompareRequirement(
-                                      req.id,
-                                      req.candidate_products.map(
-                                        (c) => c.product
-                                      )
-                                    )
-                                  }
-                                  className="btn-gold !py-1.5"
-                                >
-                                  <Scale className="h-3.5 w-3.5" />
-                                  Compare Shortlisted vs BOQ
-                                </button>
-                              )}
-                            </div>
-
-                            {req.candidate_products.length === 0 ? (
-                              <p className="text-xs text-muted">
-                                Shortlist at least two products from the
-                                catalogue below to compare them against this BOQ
-                                item.
-                              </p>
-                            ) : (
-                              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                                {req.candidate_products.map((cand) => {
-                                  const alreadySelected = req.selections.some(
-                                    (s) => s.product === cand.product
-                                  );
-                                  return (
-                                    <div
-                                      key={cand.id}
-                                      className="rounded-sm border border-line bg-paper p-3 text-xs space-y-2"
-                                    >
-                                      <div className="flex items-start justify-between gap-2">
-                                        <div>
-                                          <p className="font-mono font-semibold text-ink">
-                                            {cand.product_sku}
-                                          </p>
-                                          <p className="font-serif text-sm text-ink">
-                                            {cand.product_name}
-                                          </p>
-                                          {cand.notes && (
-                                            <p className="mt-0.5 text-[11px] text-muted">
-                                              {cand.notes}
-                                            </p>
-                                          )}
-                                        </div>
-                                        <div className="flex items-center gap-1.5">
-                                          {!alreadySelected &&
-                                            !isFullyMapped && (
-                                              <button
-                                                type="button"
-                                                onClick={() =>
-                                                  openSelectProductForm(
-                                                    req,
-                                                    cand.product
-                                                  )
-                                                }
-                                                className="btn-primary !px-2.5 !py-1"
-                                              >
-                                                Select Qty
-                                              </button>
-                                            )}
-                                          {alreadySelected && (
-                                            <span className="tag !border-forest/30 !bg-forest-soft !text-forest">
-                                              Selected
-                                            </span>
-                                          )}
-                                          {!alreadySelected && (
-                                            <button
-                                              type="button"
-                                              disabled={
-                                                busyKey ===
-                                                `rm-cand-${cand.product}`
-                                              }
-                                              onClick={() =>
-                                                handleRemoveCandidate(
-                                                  req.id,
-                                                  cand.product
-                                                )
-                                              }
-                                              className="cursor-pointer p-1 text-muted hover:text-burgundy"
-                                              title="Remove from shortlist"
-                                            >
-                                              <X className="h-3.5 w-3.5" />
-                                            </button>
-                                          )}
-                                        </div>
-                                      </div>
-
-                                      {selectingProductId === cand.product && (
-                                        <form
-                                          onSubmit={(e) =>
-                                            handleConfirmSelection(e, req.id)
-                                          }
-                                          className="border-t border-line pt-2.5 space-y-2"
-                                        >
-                                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                                            <div>
-                                              <label className="field-label">
-                                                Quantity ({req.uom}) *
-                                              </label>
-                                              <input
-                                                type="number"
-                                                step="0.01"
-                                                min="0.01"
-                                                required
-                                                value={allocQty}
-                                                onChange={(e) =>
-                                                  setAllocQty(e.target.value)
-                                                }
-                                                className="input !py-1.5 text-xs"
-                                              />
-                                            </div>
-                                            <div>
-                                              <label className="field-label">
-                                                Compliance Notes
-                                              </label>
-                                              <input
-                                                type="text"
-                                                value={allocNotes}
-                                                onChange={(e) =>
-                                                  setAllocNotes(e.target.value)
-                                                }
-                                                placeholder="Optional note"
-                                                className="input !py-1.5 text-xs"
-                                              />
-                                            </div>
-                                          </div>
-                                          <div className="flex justify-end gap-1.5">
-                                            <button
-                                              type="button"
-                                              onClick={() =>
-                                                setSelectingProductId(null)
-                                              }
-                                              className="btn-outline !py-1"
-                                            >
-                                              Cancel
-                                            </button>
-                                            <button
-                                              type="submit"
-                                              disabled={
-                                                busyKey ===
-                                                `sel-create-${req.id}`
-                                              }
-                                              className="btn-primary !py-1"
-                                            >
-                                              Confirm Allocation
-                                            </button>
-                                          </div>
-                                        </form>
-                                      )}
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            )}
-                          </div>
-
-                          {/* 3. Catalogue Search & Quick Supplier Product Creation */}
-                          <div className="space-y-3 border-t border-line pt-4">
-                            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                              <p className="eyebrow">
-                                Catalogue Sourcing ({req.category_name})
-                              </p>
-                              <button
-                                type="button"
-                                onClick={() => setShowQuickProduct((v) => !v)}
-                                className="btn-outline !py-1.5"
-                              >
-                                <PackagePlus className="h-3.5 w-3.5" />
-                                {showQuickProduct
-                                  ? "Close New Product Form"
-                                  : "Quick Add Supplier Product"}
-                              </button>
-                            </div>
-
-                            {showQuickProduct && (
-                              <form
-                                onSubmit={(e) =>
-                                  handleQuickCreateProduct(e, req.id)
-                                }
-                                className="rounded-sm border border-gold/40 bg-paper p-4 space-y-3"
-                              >
-                                <p className="text-xs font-semibold uppercase tracking-[0.1em] text-gold-dark">
-                                  Create New Product in {req.category_name} &
-                                  Shortlist
-                                </p>
-                                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                                  <div>
-                                    <label className="field-label">
-                                      Product Code / SKU *
-                                    </label>
-                                    <input
-                                      type="text"
-                                      required
-                                      value={qpCode}
-                                      onChange={(e) =>
-                                        setQpCode(e.target.value)
-                                      }
-                                      placeholder="e.g. GV-PN16-09"
-                                      className="input text-xs"
-                                    />
-                                  </div>
-                                  <div className="sm:col-span-2">
-                                    <label className="field-label">
-                                      Product Name *
-                                    </label>
-                                    <input
-                                      type="text"
-                                      required
-                                      value={qpName}
-                                      onChange={(e) =>
-                                        setQpName(e.target.value)
-                                      }
-                                      placeholder="Supplier offered product name"
-                                      className="input text-xs"
-                                    />
-                                  </div>
-                                  <div>
-                                    <label className="field-label">
-                                      Supplier (OEM / Distributor)
-                                    </label>
-                                    <select
-                                      value={qpSupplierId}
-                                      onChange={(e) =>
-                                        setQpSupplierId(e.target.value)
-                                      }
-                                      className="input text-xs"
-                                    >
-                                      <option value="">Optional supplier</option>
-                                      {suppliers.map((sup) => (
-                                        <option key={sup.id} value={sup.id}>
-                                          {sup.supplier_name} (
-                                          {sup.supplier_type.toUpperCase()})
-                                        </option>
-                                      ))}
-                                    </select>
-                                  </div>
-                                  <div>
-                                    <label className="field-label">
-                                      Model Number
-                                    </label>
-                                    <input
-                                      type="text"
-                                      value={qpModelNumber}
-                                      onChange={(e) =>
-                                        setQpModelNumber(e.target.value)
-                                      }
-                                      className="input text-xs"
-                                    />
-                                  </div>
-                                  <div>
-                                    <label className="field-label">
-                                      Manufacturer Name
-                                    </label>
-                                    <input
-                                      type="text"
-                                      value={qpManufacturerName}
-                                      onChange={(e) =>
-                                        setQpManufacturerName(e.target.value)
-                                      }
-                                      className="input text-xs"
-                                    />
-                                  </div>
-                                  <div>
-                                    <label className="field-label">
-                                      Unit Price
-                                    </label>
+                                    <span className="font-mono font-semibold text-ink">
+                                      {sel.product_sku}
+                                    </span>
                                     <input
                                       type="number"
                                       step="0.01"
-                                      min="0"
-                                      value={qpUnitPrice}
+                                      min="0.01"
+                                      required
+                                      value={editSelQty}
                                       onChange={(e) =>
-                                        setQpUnitPrice(e.target.value)
+                                        setEditSelQty(e.target.value)
                                       }
-                                      className="input text-xs"
+                                      className="input sm:!w-32 text-xs"
                                     />
-                                  </div>
-                                  <div>
-                                    <label className="field-label">
-                                      Currency
-                                    </label>
-                                    <select
-                                      value={qpCurrency}
-                                      onChange={(e) =>
-                                        setQpCurrency(e.target.value)
-                                      }
-                                      className="input text-xs"
-                                    >
-                                      <option value="USD">USD</option>
-                                      <option value="AED">AED</option>
-                                    </select>
-                                  </div>
-                                  <div>
-                                    <label className="field-label">
-                                      Delivery (Days)
-                                    </label>
                                     <input
-                                      type="number"
-                                      min="0"
-                                      value={qpDeliveryDays}
+                                      type="text"
+                                      value={editSelNotes}
                                       onChange={(e) =>
-                                        setQpDeliveryDays(e.target.value)
+                                        setEditSelNotes(e.target.value)
                                       }
-                                      className="input text-xs"
+                                      placeholder="Selection notes"
+                                      className="input flex-1 text-xs"
                                     />
-                                  </div>
-                                </div>
-                                <div className="flex justify-end gap-2">
-                                  <button
-                                    type="button"
-                                    onClick={() => setShowQuickProduct(false)}
-                                    className="btn-outline !py-1.5"
-                                  >
-                                    Cancel
-                                  </button>
-                                  <button
-                                    type="submit"
-                                    disabled={creatingQuickProduct}
-                                    className="btn-primary !py-1.5"
-                                  >
-                                    {creatingQuickProduct
-                                      ? "Creating…"
-                                      : "Create & Shortlist"}
-                                  </button>
-                                </div>
-                              </form>
-                            )}
-
-                            {/* Search Bar + Bulk Shortlist */}
-                            <div className="flex flex-col gap-2 sm:flex-row">
-                              <div className="relative flex-1">
-                                <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-muted" />
-                                <input
-                                  type="text"
-                                  value={catalogueSearchInput}
-                                  onChange={(e) =>
-                                    setCatalogueSearchInput(e.target.value)
-                                  }
-                                  placeholder="Search matching active products by SKU, name, brand…"
-                                  className="input !pl-9 text-xs"
-                                />
-                              </div>
-                              <input
-                                type="text"
-                                value={candidateNotes}
-                                onChange={(e) =>
-                                  setCandidateNotes(e.target.value)
-                                }
-                                placeholder="Optional shortlist note"
-                                className="input sm:!w-52 text-xs"
-                              />
-                              {bulkCheckedIds.length > 0 && (
-                                <button
-                                  type="button"
-                                  disabled={busyKey === `bulk-${req.id}`}
-                                  onClick={() => handleBulkShortlist(req.id)}
-                                  className="btn-primary shrink-0"
-                                >
-                                  Shortlist Checked ({bulkCheckedIds.length})
-                                </button>
-                              )}
-                            </div>
-
-                            {catalogueLoading ? (
-                              <p className="text-xs text-muted">
-                                Searching active catalogue…
-                              </p>
-                            ) : catalogueResults.length === 0 ? (
-                              <p className="text-xs text-muted">
-                                No matching products in this category. Use
-                                &ldquo;Quick Add Supplier Product&rdquo; above
-                                to add a new supplier offer to the catalogue.
-                              </p>
-                            ) : (
-                              <div className="max-h-64 overflow-y-auto rounded-sm border border-line bg-paper divide-y divide-line">
-                                {catalogueResults.map((item) => (
-                                  <div
-                                    key={item.id}
-                                    className="flex flex-col gap-2 px-3.5 py-2.5 text-xs sm:flex-row sm:items-center sm:justify-between"
-                                  >
-                                    <label className="flex cursor-pointer items-center gap-2.5">
-                                      <input
-                                        type="checkbox"
-                                        disabled={item.is_candidate}
-                                        checked={
-                                          item.is_candidate ||
-                                          bulkCheckedIds.includes(item.id)
+                                    <div className="flex gap-1.5">
+                                      <button
+                                        type="submit"
+                                        disabled={
+                                          busyKey === `sel-upd-${sel.id}`
                                         }
-                                        onChange={(e) =>
-                                          setBulkCheckedIds((prev) =>
-                                            e.target.checked
-                                              ? [...prev, item.id]
-                                              : prev.filter(
-                                                  (id) => id !== item.id
-                                                )
-                                          )
+                                        className="btn-primary !py-1.5"
+                                      >
+                                        Save
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setEditingSelectionId(null)
                                         }
-                                      />
-                                      <div>
-                                        <span className="font-mono font-semibold text-ink">
-                                          {item.product_sku}
-                                        </span>{" "}
-                                        —{" "}
-                                        <span className="text-ink">
-                                          {item.product_name}
+                                        className="btn-outline !py-1.5"
+                                      >
+                                        Cancel
+                                      </button>
+                                    </div>
+                                  </form>
+                                ) : (
+                                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                                    <div>
+                                      <span className="font-mono font-semibold text-forest">
+                                        {sel.product_sku}
+                                      </span>{" "}
+                                      —{" "}
+                                      <span className="font-medium text-ink">
+                                        {sel.product_name}
+                                      </span>
+                                      <span className="ml-2 rounded-sm bg-forest-soft px-2 py-0.5 font-semibold text-forest">
+                                        {sel.selected_quantity} {req.uom}
+                                      </span>
+                                      {sel.supplier_name && (
+                                        <span className="ml-2 text-ink-soft">
+                                          · Offer: {sel.supplier_name}
+                                          {sel.offer_unit_price
+                                            ? ` (${sel.offer_currency ?? ""} ${sel.offer_unit_price})`
+                                            : ""}
                                         </span>
-                                        <span className="ml-2 text-muted">
-                                          {[
-                                            item.brand_name,
-                                            item.manufacturer_name,
-                                            item.unit_price
-                                              ? `${item.currency} ${item.unit_price}`
-                                              : null,
-                                          ]
-                                            .filter(Boolean)
-                                            .join(" · ")}
-                                        </span>
-                                      </div>
-                                    </label>
-
-                                    <div className="flex items-center gap-2 self-end sm:self-auto">
-                                      {item.is_selected ? (
-                                        <span className="tag !border-forest/30 !bg-forest-soft !text-forest">
-                                          Selected
-                                        </span>
-                                      ) : item.is_candidate ? (
-                                        <span className="tag">Shortlisted</span>
-                                      ) : (
-                                        <button
-                                          type="button"
-                                          disabled={
-                                            busyKey === `cand-${item.id}`
-                                          }
-                                          onClick={() =>
-                                            handleAddSingleCandidate(
-                                              req.id,
-                                              item.id
-                                            )
-                                          }
-                                          className="btn-outline !px-2.5 !py-1"
-                                        >
-                                          + Shortlist
-                                        </button>
+                                      )}
+                                      {sel.compliance_notes && (
+                                        <p className="mt-1 text-ink-soft">
+                                          Notes: {sel.compliance_notes}
+                                        </p>
                                       )}
                                     </div>
+                                    <div className="flex items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => startEditSelection(sel)}
+                                        className="btn-outline !px-2.5 !py-1"
+                                      >
+                                        <Pencil className="h-3 w-3" />
+                                        Edit Qty
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={
+                                          busyKey === `sel-del-${sel.id}`
+                                        }
+                                        onClick={() =>
+                                          handleDeleteSelection(sel.id)
+                                        }
+                                        className="btn-outline !px-2.5 !py-1 hover:!border-burgundy hover:!text-burgundy"
+                                      >
+                                        <Trash2 className="h-3 w-3" />
+                                      </button>
+                                    </div>
                                   </div>
-                                ))}
+                                )}
                               </div>
-                            )}
+                            ))}
                           </div>
-                        </div>
-                      )}
+                        )}
+                      </div>
                     </div>
                   );
                 })}
@@ -2323,183 +1716,133 @@ export function TendersPanel({
           </div>
         )}
 
-        {/* SUB-VIEW 2: COMPLIANCE SHEET & RESPONSE PACKAGE */}
-        {activeSubView === "package" && (
+        {/* TAB 3: DOCUMENT SUBMISSION (Simplified Response Package) */}
+        {activeSection === "response_package" && (
           <div className="space-y-6">
             {packageLoading || !responsePackage ? (
               <div className="card p-12 text-center">
                 <div className="mx-auto mb-3 h-7 w-7 animate-spin rounded-full border border-gold border-t-transparent" />
                 <p className="text-sm text-muted">
-                  Compiling BOQ compliance sheet and submission package…
+                  Loading document submission package…
                 </p>
               </div>
             ) : (
               <>
-                {/* Summary KPI Strip */}
-                <div className="card grid grid-cols-2 divide-y divide-line bg-parchment/50 sm:grid-cols-4 sm:divide-x sm:divide-y-0">
-                  <div className="px-4 py-3.5">
-                    <p className="eyebrow">Total BOQ Items</p>
-                    <p className="mt-1 font-serif text-xl text-ink">
-                      {responsePackage.compliance_sheet.total_boq_items}
-                    </p>
-                  </div>
-                  <div className="px-4 py-3.5">
-                    <p className="eyebrow">Fully Mapped</p>
-                    <p className="mt-1 font-serif text-xl text-forest">
-                      {responsePackage.compliance_sheet.mapped_boq_items}
-                    </p>
-                  </div>
-                  <div className="px-4 py-3.5">
-                    <p className="eyebrow">Partially Mapped</p>
-                    <p className="mt-1 font-serif text-xl text-gold-dark">
-                      {
-                        responsePackage.compliance_sheet
-                          .partially_mapped_boq_items
-                      }
-                    </p>
-                  </div>
-                  <div className="px-4 py-3.5">
-                    <p className="eyebrow">Attached Certs & Docs</p>
-                    <p className="mt-1 font-serif text-xl text-ink">
-                      {responsePackage.product_certificates.length +
-                        responsePackage.product_documents.length}
-                    </p>
-                  </div>
-                </div>
-
-                {/* BOQ-by-BOQ Compliance Table */}
-                <div className="card overflow-hidden">
-                  <div className="border-b border-line bg-parchment px-5 py-3.5">
-                    <p className="eyebrow">Technical & Quantity Mapping</p>
-                    <h3 className="section-title">BOQ Compliance Sheet</h3>
-                  </div>
-                  <div className="overflow-x-auto">
-                    <table className="w-full border-collapse text-left text-xs">
-                      <thead>
-                        <tr className="border-b border-line bg-parchment/50">
-                          <th className="px-4 py-3 font-semibold uppercase tracking-[0.1em] text-muted">
-                            BOQ
-                          </th>
-                          <th className="px-4 py-3 font-semibold uppercase tracking-[0.1em] text-muted">
-                            Required Item & Specs
-                          </th>
-                          <th className="px-4 py-3 font-semibold uppercase tracking-[0.1em] text-muted">
-                            Req. Qty
-                          </th>
-                          <th className="px-4 py-3 font-semibold uppercase tracking-[0.1em] text-muted">
-                            Selected Product(s) & Allocation
-                          </th>
-                          <th className="px-4 py-3 font-semibold uppercase tracking-[0.1em] text-muted">
-                            Status
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-line">
-                        {responsePackage.compliance_sheet.items.map((row) => (
-                          <tr key={row.requirement_id}>
-                            <td className="px-4 py-3.5 font-mono font-semibold text-ink align-top">
-                              {row.boq_number}
-                            </td>
-                            <td className="px-4 py-3.5 align-top space-y-1">
-                              <p className="font-medium text-ink">
-                                {row.required_product_name}
-                              </p>
-                              <p className="text-muted">
-                                {row.category}
-                                {row.classification
-                                  ? ` · ${row.classification}`
-                                  : ""}
-                              </p>
-                              {row.specifications.length > 0 && (
-                                <p className="text-ink-soft">
-                                  Specs:{" "}
-                                  {row.specifications
-                                    .map(
-                                      (s) =>
-                                        `${s.attribute}: ${String(
-                                          s.required_value ?? ""
-                                        )}${s.unit ? ` ${s.unit}` : ""}`
-                                    )
-                                    .join(" | ")}
-                                </p>
-                              )}
-                              {row.required_certificates.length > 0 && (
-                                <p className="text-gold-dark">
-                                  Certs:{" "}
-                                  {row.required_certificates
-                                    .map((c) => c.certificate_name)
-                                    .join(", ")}
-                                </p>
-                              )}
-                            </td>
-                            <td className="px-4 py-3.5 font-mono text-ink align-top whitespace-nowrap">
-                              {row.quantity} {row.uom}
-                            </td>
-                            <td className="px-4 py-3.5 align-top">
-                              {row.selections.length === 0 ? (
-                                <span className="italic text-muted">
-                                  None selected
-                                </span>
-                              ) : (
-                                <div className="space-y-1.5">
-                                  {row.selections.map((sel) => (
-                                    <div key={sel.selection_id}>
-                                      <span className="font-mono font-semibold text-ink">
-                                        {sel.product_sku}
-                                      </span>{" "}
-                                      — {sel.product_name}{" "}
-                                      <span className="font-semibold text-forest">
-                                        ({sel.selected_quantity} {row.uom})
-                                      </span>
-                                      {sel.manufacturer_name && (
-                                        <span className="text-muted">
-                                          {" "}
-                                          · OEM: {sel.manufacturer_name}
-                                        </span>
-                                      )}
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
-                            </td>
-                            <td className="px-4 py-3.5 align-top">
-                              <span
-                                className={`inline-flex rounded-sm border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.1em] ${
-                                  row.is_mapped
-                                    ? "border-forest/30 bg-forest-soft text-forest"
-                                    : row.has_selections
-                                      ? "border-gold/40 bg-gold-soft text-gold-dark"
-                                      : "border-burgundy/30 bg-burgundy-soft text-burgundy"
-                                }`}
-                              >
-                                {row.is_mapped
-                                  ? "Complete"
-                                  : row.has_selections
-                                    ? "Partial"
-                                    : "Pending"}
-                              </span>
-                            </td>
+                {/* Selected Products & BOQ Summary (when BOQ items exist) */}
+                {responsePackage.compliance_sheet.total_boq_items > 0 && (
+                  <div className="card overflow-hidden">
+                    <div className="border-b border-line bg-parchment px-5 py-3.5">
+                      <p className="eyebrow">Step 4 · Selected Products</p>
+                      <h3 className="section-title">
+                        BOQ Selection Summary (
+                        {responsePackage.compliance_sheet.mapped_boq_items} /{" "}
+                        {responsePackage.compliance_sheet.total_boq_items}{" "}
+                        Mapped)
+                      </h3>
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full border-collapse text-left text-xs">
+                        <thead>
+                          <tr className="border-b border-line bg-parchment/50">
+                            <th className="px-4 py-3 font-semibold uppercase tracking-[0.1em] text-muted">
+                              BOQ
+                            </th>
+                            <th className="px-4 py-3 font-semibold uppercase tracking-[0.1em] text-muted">
+                              Required Product
+                            </th>
+                            <th className="px-4 py-3 font-semibold uppercase tracking-[0.1em] text-muted">
+                              Req. Qty
+                            </th>
+                            <th className="px-4 py-3 font-semibold uppercase tracking-[0.1em] text-muted">
+                              Selected Product &amp; Offer
+                            </th>
+                            <th className="px-4 py-3 font-semibold uppercase tracking-[0.1em] text-muted">
+                              Status
+                            </th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                        </thead>
+                        <tbody className="divide-y divide-line">
+                          {responsePackage.compliance_sheet.items.map((row) => (
+                            <tr key={row.requirement_id}>
+                              <td className="px-4 py-3 font-mono font-semibold text-ink align-top">
+                                {row.boq_number}
+                              </td>
+                              <td className="px-4 py-3 align-top">
+                                <p className="font-medium text-ink">
+                                  {row.required_product_name}
+                                </p>
+                                <p className="text-muted">{row.category}</p>
+                              </td>
+                              <td className="px-4 py-3 font-mono text-ink align-top whitespace-nowrap">
+                                {row.quantity} {row.uom}
+                              </td>
+                              <td className="px-4 py-3 align-top">
+                                {row.selections.length === 0 ? (
+                                  <span className="italic text-muted">
+                                    None selected
+                                  </span>
+                                ) : (
+                                  <div className="space-y-1">
+                                    {row.selections.map((sel) => (
+                                      <div key={sel.selection_id}>
+                                        <span className="font-mono font-semibold text-ink">
+                                          {sel.product_sku}
+                                        </span>{" "}
+                                        — {sel.product_name}{" "}
+                                        <span className="font-semibold text-forest">
+                                          ({sel.selected_quantity} {row.uom})
+                                        </span>
+                                        {sel.supplier_name && (
+                                          <span className="text-muted">
+                                            {" "}
+                                            · {sel.supplier_name}
+                                          </span>
+                                        )}
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </td>
+                              <td className="px-4 py-3 align-top">
+                                <span
+                                  className={`inline-flex rounded-sm border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.1em] ${
+                                    row.is_mapped
+                                      ? "border-forest/30 bg-forest-soft text-forest"
+                                      : row.has_selections
+                                        ? "border-gold/40 bg-gold-soft text-gold-dark"
+                                        : "border-burgundy/30 bg-burgundy-soft text-burgundy"
+                                  }`}
+                                >
+                                  {row.is_mapped
+                                    ? "Complete"
+                                    : row.has_selections
+                                      ? "Partial"
+                                      : "Pending"}
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
-                </div>
+                )}
 
-                {/* Product Certificates & Datasheets Manifest + Required Sections */}
+                {/* Product Certificates & Datasheets + Final Quotation / Submission Uploads */}
                 <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+                  {/* Selected Product Certificates & Datasheets */}
                   <div className="card p-5 space-y-4">
                     <div>
-                      <p className="eyebrow">Selected Product Dossier</p>
+                      <p className="eyebrow">Selected Product Documents</p>
                       <h3 className="section-title">
-                        Certificates & Technical Datasheets
+                        Certificates &amp; Technical Datasheets
                       </h3>
                     </div>
 
                     {responsePackage.product_certificates.length === 0 &&
                     responsePackage.product_documents.length === 0 ? (
                       <p className="text-xs text-muted">
-                        No certificates or product documents attached to the
+                        No certificates or technical datasheets attached to
                         selected products yet.
                       </p>
                     ) : (
@@ -2526,7 +1869,7 @@ export function TendersPanel({
                                 rel="noreferrer"
                                 className="inline-flex items-center gap-1 text-gold-dark hover:underline"
                               >
-                                File <ExternalLink className="h-3 w-3" />
+                                Download <ExternalLink className="h-3 w-3" />
                               </a>
                             )}
                           </div>
@@ -2553,7 +1896,7 @@ export function TendersPanel({
                                 rel="noreferrer"
                                 className="inline-flex items-center gap-1 text-gold-dark hover:underline"
                               >
-                                Open <ExternalLink className="h-3 w-3" />
+                                Download <ExternalLink className="h-3 w-3" />
                               </a>
                             )}
                           </div>
@@ -2562,27 +1905,112 @@ export function TendersPanel({
                     )}
                   </div>
 
+                  {/* Final Quotation & Submission Documents */}
                   <div className="card p-5 space-y-4">
                     <div>
-                      <p className="eyebrow">Portal Upload Checklist</p>
+                      <p className="eyebrow">Step 5 · Manual Portal Upload</p>
                       <h3 className="section-title">
-                        Required Submission Sections
+                        Final Quotation &amp; Submission Documents
                       </h3>
+                      <p className="mt-1 text-xs text-ink-soft">
+                        Attach your final quotation and submission package files
+                        for manual upload to the buyer portal.
+                      </p>
                     </div>
-                    <div className="divide-y divide-line text-xs">
-                      {responsePackage.required_sections.map((sec) => (
-                        <div
-                          key={sec.document}
-                          className="flex items-center justify-between py-2.5"
+
+                    {(responsePackage.submission_documents ?? []).length >
+                      0 && (
+                      <div className="divide-y divide-line rounded-sm border border-line bg-paper text-xs">
+                        {(responsePackage.submission_documents ?? []).map(
+                          (doc) => (
+                            <div
+                              key={doc.id}
+                              className="flex items-center justify-between gap-2 px-3 py-2"
+                            >
+                              <div className="min-w-0">
+                                <span className="font-medium text-ink">
+                                  {doc.title || "Submission File"}
+                                </span>{" "}
+                                <span className="tag ml-1">
+                                  {doc.doc_type_display}
+                                </span>
+                              </div>
+                              <div className="flex shrink-0 items-center gap-2">
+                                <a
+                                  href={getTenderDocumentDownloadUrl(
+                                    activeTender.id,
+                                    doc.id
+                                  )}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex items-center gap-1 text-gold-dark hover:underline"
+                                >
+                                  <Download className="h-3 w-3" />
+                                  Download
+                                </a>
+                                <button
+                                  type="button"
+                                  disabled={busyKey === `del-doc-${doc.id}`}
+                                  onClick={() => handleDeleteDocument(doc.id)}
+                                  className="cursor-pointer p-1 text-muted hover:text-burgundy"
+                                  title="Delete document"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          )
+                        )}
+                      </div>
+                    )}
+
+                    <form
+                      onSubmit={handleUploadSubmissionDocs}
+                      className="space-y-2.5 border-t border-line pt-3"
+                    >
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        <select
+                          value={subDocType}
+                          onChange={(e) =>
+                            setSubDocType(e.target.value as TenderDocType)
+                          }
+                          className="input text-xs"
                         >
-                          <span className="inline-flex items-center gap-2 font-medium text-ink">
-                            <FileText className="h-3.5 w-3.5 text-gold-dark" />
-                            {sec.document}
-                          </span>
-                          <span className="text-muted">{sec.source}</span>
-                        </div>
-                      ))}
-                    </div>
+                          {SUBMISSION_DOC_TYPES.map((st) => (
+                            <option key={st.value} value={st.value}>
+                              {st.label}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          type="text"
+                          value={subDocTitle}
+                          onChange={(e) => setSubDocTitle(e.target.value)}
+                          placeholder="Document title"
+                          className="input text-xs"
+                        />
+                      </div>
+                      <div className="flex flex-col gap-2 sm:flex-row">
+                        <input
+                          type="file"
+                          multiple
+                          onChange={(e) =>
+                            setSubDocFiles(
+                              e.target.files ? Array.from(e.target.files) : []
+                            )
+                          }
+                          className="input flex-1 text-xs file:mr-2 file:rounded-sm file:border-0 file:bg-parchment file:px-2 file:py-1 file:text-xs file:font-medium"
+                        />
+                        <button
+                          type="submit"
+                          disabled={uploadingSubDocs || subDocFiles.length === 0}
+                          className="btn-primary shrink-0"
+                        >
+                          <Upload className="h-3.5 w-3.5" />
+                          {uploadingSubDocs ? "Uploading…" : "Attach"}
+                        </button>
+                      </div>
+                    </form>
                   </div>
                 </div>
               </>
@@ -2611,7 +2039,12 @@ export function TendersPanel({
 
         <button
           type="button"
-          onClick={() => setShowCreateTender((v) => !v)}
+          onClick={() => {
+            if (!showCreateTender) {
+              resetCreateTenderForm();
+            }
+            setShowCreateTender((v) => !v);
+          }}
           className="btn-primary w-full sm:w-auto"
         >
           <Plus className="h-3.5 w-3.5" />
@@ -2647,10 +2080,10 @@ export function TendersPanel({
         <div className="card border-gold/50 p-5 sm:p-6 space-y-5">
           <div className="flex items-center justify-between border-b border-line pb-3">
             <div>
-              <p className="eyebrow !text-gold-dark">Register Tender</p>
-              <h3 className="section-title mt-0.5">
-                Buyer Portal RFQ / RFP Details
-              </h3>
+              <p className="eyebrow !text-gold-dark">
+                Section A · Basic Information
+              </p>
+              <h3 className="section-title mt-0.5">New Tender Registration</h3>
             </div>
             <button
               type="button"
@@ -2664,39 +2097,34 @@ export function TendersPanel({
           {portals.length === 0 ? (
             <div className="rounded-sm border border-gold/40 bg-gold-soft p-4 text-sm text-gold-dark flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <span>
-                You need at least one registered Buyer Portal before creating a
-                tender.
+                You need at least one registered Buyer Portal (Issuing
+                Organisation) before creating a tender.
               </span>
               <button
                 type="button"
                 onClick={onGoToPortals}
                 className="btn-primary shrink-0"
               >
-                Open Portal & Gmail
+                Open Buyer Portals
               </button>
             </div>
           ) : (
             <form onSubmit={handleCreateTender} className="space-y-4">
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 <div className="sm:col-span-2">
-                  <label className="field-label">Buyer Portal *</label>
-                  <select
+                  <label className="field-label">Tender Title *</label>
+                  <input
+                    type="text"
                     required
-                    value={newPortalId}
-                    onChange={(e) => setNewPortalId(e.target.value)}
+                    value={newTitle}
+                    onChange={(e) => setNewTitle(e.target.value)}
+                    placeholder="e.g. Supply of High-Pressure Gate Valves & Spare Parts"
                     className="input"
-                  >
-                    {portals.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.buyer_company} — {p.source_portal_display} (
-                        {p.location_display})
-                      </option>
-                    ))}
-                  </select>
+                  />
                 </div>
 
                 <div>
-                  <label className="field-label">Tender / RFQ Number *</label>
+                  <label className="field-label">Reference Number *</label>
                   <input
                     type="text"
                     required
@@ -2725,42 +2153,58 @@ export function TendersPanel({
                 </div>
 
                 <div className="sm:col-span-2">
-                  <label className="field-label">Tender Title *</label>
-                  <input
-                    type="text"
-                    required
-                    value={newTitle}
-                    onChange={(e) => setNewTitle(e.target.value)}
-                    placeholder="e.g. Supply of High-Pressure Gate Valves & Spare Parts"
-                    className="input"
-                  />
-                </div>
-
-                <div>
-                  <label className="field-label">Currency</label>
+                  <label className="field-label">
+                    Issuing Organisation (Buyer Portal) *
+                  </label>
                   <select
-                    value={newCurrency}
-                    onChange={(e) => setNewCurrency(e.target.value)}
+                    required
+                    value={newPortalId}
+                    onChange={(e) => setNewPortalId(e.target.value)}
                     className="input"
                   >
-                    <option value="AED">AED</option>
-                    <option value="USD">USD</option>
+                    {portals.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.buyer_company} — {p.location_display} (
+                        {p.source_portal_display})
+                      </option>
+                    ))}
                   </select>
                 </div>
 
                 <div>
-                  <label className="field-label">Source Method</label>
+                  <label className="field-label">Country</label>
                   <input
                     type="text"
-                    value={newSourceMethod}
-                    onChange={(e) => setNewSourceMethod(e.target.value)}
-                    placeholder="Portal Download / Email Invite"
-                    className="input"
+                    readOnly
+                    value={
+                      portals.find((p) => String(p.id) === newPortalId)
+                        ?.location_display ?? ""
+                    }
+                    className="input bg-parchment/40 text-ink-soft"
                   />
                 </div>
 
                 <div>
-                  <label className="field-label">Issued Date</label>
+                  <label className="field-label">Status</label>
+                  <select
+                    value={newStatus}
+                    onChange={(e) =>
+                      setNewStatus(e.target.value as TenderStatus)
+                    }
+                    className="input"
+                  >
+                    {TENDER_STATUSES.filter((s) => s.value !== "submitted").map(
+                      (st) => (
+                        <option key={st.value} value={st.value}>
+                          {st.label}
+                        </option>
+                      )
+                    )}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="field-label">Issue Date</label>
                   <input
                     type="date"
                     value={newIssuedDate}
@@ -2778,26 +2222,15 @@ export function TendersPanel({
                     className="input"
                   />
                 </div>
-
-                <div className="sm:col-span-2">
-                  <label className="field-label">Portal Reference URL</label>
-                  <input
-                    type="url"
-                    value={newReferenceUrl}
-                    onChange={(e) => setNewReferenceUrl(e.target.value)}
-                    placeholder="https://..."
-                    className="input"
-                  />
-                </div>
               </div>
 
               <div>
-                <label className="field-label">Scope / Description</label>
+                <label className="field-label">Description</label>
                 <textarea
                   rows={2}
                   value={newDescription}
                   onChange={(e) => setNewDescription(e.target.value)}
-                  placeholder="Optional tender summary or submission notes…"
+                  placeholder="Scope summary or tender notes…"
                   className="input"
                 />
               </div>
@@ -2817,7 +2250,7 @@ export function TendersPanel({
                 >
                   {creatingTender
                     ? "Creating…"
-                    : "Create & Open BOQ Workspace"}
+                    : "Create & Open Tender Workspace"}
                 </button>
               </div>
             </form>
@@ -2925,9 +2358,11 @@ export function TendersPanel({
                     >
                       {tender.status_display ?? tender.status}
                     </span>
-                    <span className="tag">
-                      {boqMapped} / {boqTotal} BOQ Mapped
-                    </span>
+                    {boqTotal > 0 && (
+                      <span className="tag">
+                        {boqMapped} / {boqTotal} BOQ Mapped
+                      </span>
+                    )}
                     {tender.documents.length > 0 && (
                       <span className="tag">
                         {tender.documents.length} Doc
@@ -2941,8 +2376,8 @@ export function TendersPanel({
                   </h3>
                   <p className="text-xs text-ink-soft">
                     Buyer:{" "}
-                    <strong className="text-ink">{tender.buyer_company}</strong>{" "}
-                    · Currency: {tender.currency}
+                    <strong className="text-ink">{tender.buyer_company}</strong>
+                    {tender.currency ? ` · Currency: ${tender.currency}` : ""}
                     {tender.deadline_date
                       ? ` · Deadline: ${tender.deadline_date}`
                       : ""}
@@ -2952,14 +2387,10 @@ export function TendersPanel({
                 <div className="flex shrink-0 items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => {
-                      setActiveTender(tender);
-                      setActiveSubView("boq");
-                      setExpandedReqId(tender.requirements[0]?.id ?? null);
-                    }}
+                    onClick={() => openTenderWorkspace(tender)}
                     className="btn-primary flex-1 sm:flex-initial"
                   >
-                    Open BOQ Workspace
+                    Open Tender Workspace
                   </button>
                   <button
                     type="button"

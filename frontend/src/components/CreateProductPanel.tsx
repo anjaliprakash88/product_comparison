@@ -6,10 +6,12 @@ import {
   AlertTriangle,
   Check,
   CheckCircle2,
+  Copy,
   FileText,
   Paperclip,
   Plus,
   Trash2,
+  X,
 } from "lucide-react";
 import {
   ApiError,
@@ -27,6 +29,9 @@ import {
   fetchApprovalRequirements,
   fetchCategoryAttributes,
   fetchCountries,
+  fetchProductDetail,
+  fetchProducts,
+  updateProduct,
   uploadProductDocument,
 } from "@/lib/api";
 import { USD_TO_AED_RATE, formatAmount, toUsdAndAed } from "@/lib/currency";
@@ -45,6 +50,7 @@ import {
 } from "@/types/api";
 
 interface CreateProductPanelProps {
+  editingProduct?: Product | null;
   categories: ProductCategory[];
   classifications: ProductClassification[];
   brands: Brand[];
@@ -53,6 +59,7 @@ interface CreateProductPanelProps {
   contacts: PointOfContact[];
   onMasterDataCreated: () => void;
   onProductCreated: (product: Product) => void;
+  onCancelEdit?: () => void;
   onAuthExpired: () => void;
 }
 
@@ -129,6 +136,7 @@ function QuickAdd({
 }
 
 export function CreateProductPanel({
+  editingProduct = null,
   categories,
   classifications,
   brands,
@@ -137,33 +145,70 @@ export function CreateProductPanel({
   contacts,
   onMasterDataCreated,
   onProductCreated,
+  onCancelEdit,
   onAuthExpired,
 }: CreateProductPanelProps) {
+  const isEditMode = Boolean(editingProduct);
   const defaultCategory =
     categories.find((c) => c.code === "MECH") || categories[0];
 
   // Product master
   const [categoryId, setCategoryId] = useState(
-    defaultCategory?.id ? String(defaultCategory.id) : ""
+    editingProduct?.category
+      ? String(editingProduct.category)
+      : defaultCategory?.id
+        ? String(defaultCategory.id)
+        : ""
   );
   const [classificationId, setClassificationId] = useState(
-    classifications[0]?.id ? String(classifications[0].id) : ""
+    editingProduct?.classification
+      ? String(editingProduct.classification)
+      : editingProduct
+        ? ""
+        : classifications[0]?.id
+          ? String(classifications[0].id)
+          : ""
   );
-  const [name, setName] = useState("");
-  const [sku, setSku] = useState("");
-  const [country, setCountry] = useState("Germany");
-  const [unitPrice, setUnitPrice] = useState("");
-  const [currency, setCurrency] = useState("USD");
-  const [deliveryDays, setDeliveryDays] = useState("");
-  const [warrantyPeriod, setWarrantyPeriod] = useState("24 months");
-  const [description, setDescription] = useState("");
+  const [name, setName] = useState(editingProduct?.name ?? "");
+  const [sku, setSku] = useState(editingProduct?.sku ?? "");
+  const [country, setCountry] = useState(
+    editingProduct?.country_of_origin ?? "Germany"
+  );
+  const [unitPrice, setUnitPrice] = useState(editingProduct?.unit_price ?? "");
+  const [currency, setCurrency] = useState(editingProduct?.currency ?? "USD");
+  const [deliveryDays, setDeliveryDays] = useState(
+    editingProduct?.delivery_days !== null &&
+      editingProduct?.delivery_days !== undefined
+      ? String(editingProduct.delivery_days)
+      : ""
+  );
+  const [warrantyPeriod, setWarrantyPeriod] = useState(
+    editingProduct?.warranty_period ?? (editingProduct ? "" : "24 months")
+  );
+  const [description, setDescription] = useState(
+    editingProduct?.description ?? ""
+  );
 
   // Specifications & inline attribute creator
   const [attributes, setAttributes] = useState<CategoryAttribute[]>([]);
-  const [specValues, setSpecValues] = useState<Record<number, string>>({});
+  const [specValues, setSpecValues] = useState<Record<number, string>>(() => {
+    const map: Record<number, string> = {};
+    for (const sp of editingProduct?.specifications ?? []) {
+      if (sp.value_text) map[sp.attribute] = sp.value_text;
+    }
+    return map;
+  });
   const [specMultiValues, setSpecMultiValues] = useState<
     Record<number, string[]>
-  >({});
+  >(() => {
+    const map: Record<number, string[]> = {};
+    for (const sp of editingProduct?.specifications ?? []) {
+      if (Array.isArray(sp.value_json)) {
+        map[sp.attribute] = sp.value_json.map(String);
+      }
+    }
+    return map;
+  });
   const [newAttrName, setNewAttrName] = useState("");
   const [newAttrUnit, setNewAttrUnit] = useState("");
   const [addingAttr, setAddingAttr] = useState(false);
@@ -171,7 +216,16 @@ export function CreateProductPanel({
   // Certificates (pre-configured requirements + custom certificates)
   const [requirements, setRequirements] = useState<ApprovalRequirement[]>([]);
   const [selectedCerts, setSelectedCerts] = useState<CertState>({});
-  const [customCerts, setCustomCerts] = useState<CustomCertificateDraft[]>([]);
+  const [customCerts, setCustomCerts] = useState<CustomCertificateDraft[]>(() =>
+    (editingProduct?.certificates ?? [])
+      .filter((c) => !c.approval_requirement)
+      .map((c, idx) => ({
+        id: `existing-${c.id ?? idx}`,
+        certificate_name: c.certificate_name,
+        certificate_number: c.certificate_number,
+        issued_by: c.issued_by ?? "",
+      }))
+  );
   const [customCertName, setCustomCertName] = useState("");
   const [customCertNo, setCustomCertNo] = useState("");
   const [customCertIssuer, setCustomCertIssuer] = useState("");
@@ -188,10 +242,20 @@ export function CreateProductPanel({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Brand, manufacturer, distributor, contact
-  const [brandId, setBrandId] = useState("");
-  const [manufacturerId, setManufacturerId] = useState("");
-  const [distributorId, setDistributorId] = useState("");
-  const [contactId, setContactId] = useState("");
+  const [brandId, setBrandId] = useState(
+    editingProduct?.brand ? String(editingProduct.brand) : ""
+  );
+  const [manufacturerId, setManufacturerId] = useState(
+    editingProduct?.manufacturer ? String(editingProduct.manufacturer) : ""
+  );
+  const [distributorId, setDistributorId] = useState(
+    editingProduct?.distributor ? String(editingProduct.distributor) : ""
+  );
+  const [contactId, setContactId] = useState(
+    editingProduct?.point_of_contact
+      ? String(editingProduct.point_of_contact)
+      : ""
+  );
 
   // Quick-add inputs
   const [newCategoryName, setNewCategoryName] = useState("");
@@ -206,6 +270,22 @@ export function CreateProductPanel({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  // Product Name Combobox + Optional "Copy specs from existing product" Draft Flow (Create mode only)
+  const [nameSuggestions, setNameSuggestions] = useState<Product[]>([]);
+  const [showNameDropdown, setShowNameDropdown] = useState(false);
+  const [selectedExistingProduct, setSelectedExistingProduct] =
+    useState<Product | null>(null);
+  const [copyingSpecs, setCopyingSpecs] = useState(false);
+  const [specDraftSource, setSpecDraftSource] = useState<{
+    id: number;
+    sku: string;
+    name: string;
+  } | null>(null);
+  const pendingCopiedCertsRef = useRef<{
+    categoryId: number;
+    certificates: ProductCertificateItem[];
+  } | null>(null);
 
   const effectiveCategoryId =
     categoryId || (defaultCategory?.id ? String(defaultCategory.id) : "");
@@ -240,8 +320,36 @@ export function CreateProductPanel({
         setAttributes(attrs);
         setRequirements(reqs);
         const initial: CertState = {};
+        const pendingCopy = pendingCopiedCertsRef.current;
+        const matchesPendingCopy =
+          pendingCopy && Number(effectiveCategoryId) === pendingCopy.categoryId;
+        const matchesEditingCategory =
+          editingProduct &&
+          Number(effectiveCategoryId) === editingProduct.category;
+
         for (const r of reqs) {
-          initial[r.id] = { enabled: r.is_mandatory, certNumber: "" };
+          if (matchesPendingCopy) {
+            const copiedCert = pendingCopy.certificates.find(
+              (c) => c.approval_requirement === r.id
+            );
+            initial[r.id] = {
+              enabled: Boolean(copiedCert) || r.is_mandatory,
+              certNumber: copiedCert?.certificate_number ?? "",
+            };
+          } else if (matchesEditingCategory) {
+            const existingCert = editingProduct.certificates.find(
+              (c) => c.approval_requirement === r.id
+            );
+            initial[r.id] = {
+              enabled: Boolean(existingCert),
+              certNumber: existingCert?.certificate_number ?? "",
+            };
+          } else {
+            initial[r.id] = { enabled: r.is_mandatory, certNumber: "" };
+          }
+        }
+        if (matchesPendingCopy) {
+          pendingCopiedCertsRef.current = null;
         }
         setSelectedCerts(initial);
       } catch (err) {
@@ -252,7 +360,142 @@ export function CreateProductPanel({
     return () => {
       cancelled = true;
     };
-  }, [effectiveCategoryId, onAuthExpired]);
+  }, [effectiveCategoryId, editingProduct, onAuthExpired]);
+
+  // Debounced search for Product Name combobox (Create mode only)
+  useEffect(() => {
+    const query = name.trim();
+    if (isEditMode || !showNameDropdown || query.length < 2) return;
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetchProducts({ search: query, page: 1, pageSize: 6 });
+        if (!cancelled) {
+          setNameSuggestions(res.results);
+        }
+      } catch {
+        // ignore background suggestion lookup failures
+      }
+    }, 250);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [name, isEditMode, showNameDropdown]);
+
+  async function handleCopySpecsFromProduct(productId: number) {
+    setCopyingSpecs(true);
+    setError(null);
+    try {
+      const data = await fetchProductDetail(productId);
+      const sameCategory = Number(effectiveCategoryId) === data.category;
+
+      if (!sameCategory) {
+        pendingCopiedCertsRef.current = {
+          categoryId: data.category,
+          certificates: data.certificates ?? [],
+        };
+        setCategoryId(String(data.category));
+      }
+
+      // Copy classification / brand / manufacturer / origin / description only if empty
+      // (Never overwrite SKU, Unit Price, Distributor, or Point of Contact!)
+      if (!classificationId && data.classification) {
+        setClassificationId(String(data.classification));
+      }
+      if (!brandId && data.brand) {
+        setBrandId(String(data.brand));
+      }
+      if (!manufacturerId && data.manufacturer) {
+        setManufacturerId(String(data.manufacturer));
+      }
+      if (!description.trim() && data.description) {
+        setDescription(data.description);
+      }
+
+      // Non-destructive merge of technical specifications (including GHS multiselect)
+      setSpecValues((prev) => {
+        const next: Record<number, string> = sameCategory ? { ...prev } : {};
+        for (const sp of data.specifications ?? []) {
+          if (sp.value_text && !next[sp.attribute]?.trim()) {
+            next[sp.attribute] = sp.value_text;
+          }
+        }
+        return next;
+      });
+      setSpecMultiValues((prev) => {
+        const next: Record<number, string[]> = sameCategory ? { ...prev } : {};
+        for (const sp of data.specifications ?? []) {
+          if (
+            Array.isArray(sp.value_json) &&
+            sp.value_json.length > 0 &&
+            (!next[sp.attribute] || next[sp.attribute].length === 0)
+          ) {
+            next[sp.attribute] = sp.value_json.map(String);
+          }
+        }
+        return next;
+      });
+
+      // Non-destructive merge of certificates (category requirements + custom certs)
+      if (sameCategory) {
+        setSelectedCerts((prev) => {
+          const next: CertState = { ...prev };
+          for (const cert of data.certificates ?? []) {
+            if (cert.approval_requirement) {
+              const current = next[cert.approval_requirement];
+              next[cert.approval_requirement] = {
+                enabled: true,
+                certNumber:
+                  current?.certNumber?.trim() || cert.certificate_number || "",
+              };
+            }
+          }
+          return next;
+        });
+      }
+
+      setCustomCerts((prev) => {
+        const existingNames = new Set(
+          prev.map((c) => c.certificate_name.trim().toLowerCase())
+        );
+        const merged = [...prev];
+        for (const cert of data.certificates ?? []) {
+          if (
+            !cert.approval_requirement &&
+            !existingNames.has(cert.certificate_name.trim().toLowerCase())
+          ) {
+            merged.push({
+              id: `draft-${cert.id ?? Date.now()}-${Math.random()}`,
+              certificate_name: cert.certificate_name,
+              certificate_number: cert.certificate_number || "",
+              issued_by: cert.issued_by || "",
+            });
+            existingNames.add(cert.certificate_name.trim().toLowerCase());
+          }
+        }
+        return merged;
+      });
+
+      setSpecDraftSource({
+        id: data.id,
+        sku: data.sku,
+        name: data.name,
+      });
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        onAuthExpired();
+        return;
+      }
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Failed to copy specs from existing product."
+      );
+    } finally {
+      setCopyingSpecs(false);
+    }
+  }
 
   async function handleAddSpecificationField() {
     if (!effectiveCategoryId || !newAttrName.trim()) return;
@@ -633,7 +876,7 @@ export function CreateProductPanel({
         onMasterDataCreated();
       }
 
-      const created = await createProduct({
+      const productPayload = {
         category: Number(effectiveCategoryId),
         classification: resolvedClassificationId,
         brand: resolvedBrandId,
@@ -650,7 +893,11 @@ export function CreateProductPanel({
         warranty_period: warrantyPeriod.trim(),
         specifications: specs,
         certificates: [...reqCerts, ...extraCerts],
-      });
+      };
+
+      const saved = editingProduct
+        ? await updateProduct(editingProduct.id, productPayload)
+        : await createProduct(productPayload);
 
       // Upload any staged general documents (including any file picked but not yet clicked "+")
       const docsToUpload = [...stagedDocs];
@@ -667,7 +914,7 @@ export function CreateProductPanel({
       let uploadedCount = 0;
       for (const draft of docsToUpload) {
         await uploadProductDocument({
-          productId: created.id,
+          productId: saved.id,
           title: draft.title,
           documentType: draft.document_type,
           file: draft.file,
@@ -675,31 +922,50 @@ export function CreateProductPanel({
         uploadedCount += 1;
       }
 
-      setSuccessMsg(
-        `${created.sku} — ${created.name} created (${created.specifications.length} specs, ${created.certificates.length} certificates, ${uploadedCount} document${uploadedCount === 1 ? "" : "s"}).`
-      );
-      setName("");
-      setSku("");
-      setDescription("");
-      setSpecValues({});
-      setSpecMultiValues({});
-      setCustomCerts([]);
-      setCustomCertName("");
-      setCustomCertNo("");
-      setCustomCertIssuer("");
+      if (editingProduct) {
+        setSuccessMsg(
+          `${saved.sku} — ${saved.name} updated (${saved.specifications.length} specs, ${saved.certificates.length} certificates${uploadedCount > 0 ? `, +${uploadedCount} new document${uploadedCount === 1 ? "" : "s"}` : ""}).`
+        );
+      } else {
+        setSuccessMsg(
+          `${saved.sku} — ${saved.name} created (${saved.specifications.length} specs, ${saved.certificates.length} certificates, ${uploadedCount} document${uploadedCount === 1 ? "" : "s"}).`
+        );
+        setName("");
+        setSku("");
+        setUnitPrice("");
+        setDeliveryDays("");
+        setDescription("");
+        setSpecValues({});
+        setSpecMultiValues({});
+        setCustomCerts([]);
+        setCustomCertName("");
+        setCustomCertNo("");
+        setCustomCertIssuer("");
+        setSelectedExistingProduct(null);
+        setSpecDraftSource(null);
+        setNameSuggestions([]);
+      }
       setStagedDocs([]);
       setDocTitle("");
       setDocFile(null);
       if (fileInputRef.current) {
         fileInputRef.current.value = "";
       }
-      onProductCreated(created);
+      onProductCreated(saved);
+      window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         onAuthExpired();
         return;
       }
-      setError(err instanceof Error ? err.message : "Failed to create product.");
+      setError(
+        err instanceof Error
+          ? err.message
+          : editingProduct
+            ? "Failed to update product."
+            : "Failed to create product."
+      );
+      window.scrollTo({ top: 0, behavior: "smooth" });
     } finally {
       setSubmitting(false);
     }
@@ -709,20 +975,42 @@ export function CreateProductPanel({
     <form onSubmit={handleSubmit}>
       <div className="flex flex-col gap-6 pb-10 lg:flex-row lg:items-end lg:justify-between">
         <div>
-          <p className="eyebrow">Product Master</p>
-          <h1 className="page-title mt-2">Add Product</h1>
+          <p className="eyebrow">
+            {isEditMode ? `Editing ${editingProduct?.sku}` : "Product Master"}
+          </p>
+          <h1 className="page-title mt-2">
+            {isEditMode ? "Edit Product" : "Add Product"}
+          </h1>
           <p className="mt-2 max-w-xl text-sm text-ink-soft">
-            Category, classification, specifications, certificates, brand,
-            manufacturer, distributor and point of contact.
+            {isEditMode
+              ? "Update product details, technical specifications, certificates, brand, manufacturer, distributor or point of contact."
+              : "Category, classification, specifications, certificates, brand, manufacturer, distributor and point of contact."}
           </p>
         </div>
-        <button
-          type="submit"
-          disabled={submitting}
-          className="btn-primary w-full sm:w-auto sm:self-start lg:self-auto"
-        >
-          {submitting ? "Saving…" : "Save product"}
-        </button>
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:self-start lg:self-auto">
+          {isEditMode && onCancelEdit && (
+            <button
+              type="button"
+              onClick={onCancelEdit}
+              className="btn-outline w-full sm:w-auto"
+            >
+              Cancel
+            </button>
+          )}
+          <button
+            type="submit"
+            disabled={submitting}
+            className="btn-primary w-full sm:w-auto"
+          >
+            {submitting
+              ? isEditMode
+                ? "Updating…"
+                : "Saving…"
+              : isEditMode
+                ? "Update product"
+                : "Save product"}
+          </button>
+        </div>
       </div>
 
       {error && (
@@ -805,16 +1093,76 @@ export function CreateProductPanel({
               placeholder="New classification"
             />
           </div>
-          <div>
+          <div className="relative">
             <label className="field-label">Product name *</label>
             <input
               type="text"
               required
+              autoComplete="off"
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onFocus={() => {
+                if (!isEditMode) setShowNameDropdown(true);
+              }}
+              onBlur={() => {
+                setTimeout(() => setShowNameDropdown(false), 180);
+              }}
+              onChange={(e) => {
+                const nextVal = e.target.value;
+                setName(nextVal);
+                if (!isEditMode) {
+                  setShowNameDropdown(true);
+                  if (
+                    selectedExistingProduct &&
+                    nextVal.trim() !== selectedExistingProduct.name
+                  ) {
+                    setSelectedExistingProduct(null);
+                  }
+                  if (nextVal.trim().length < 2) {
+                    setNameSuggestions([]);
+                  }
+                }
+              }}
               placeholder="Gate Valve"
               className="input"
             />
+
+            {!isEditMode &&
+              showNameDropdown &&
+              name.trim().length >= 2 &&
+              nameSuggestions.length > 0 && (
+                <div className="absolute z-20 mt-1 max-h-60 w-full overflow-y-auto rounded-sm border border-line-strong bg-paper shadow-lg divide-y divide-line">
+                  <div className="bg-parchment/70 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
+                    Existing products (select to copy specs as draft)
+                  </div>
+                  {nameSuggestions.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        setName(item.name);
+                        setSelectedExistingProduct(item);
+                        setShowNameDropdown(false);
+                      }}
+                      className="flex w-full cursor-pointer flex-col gap-0.5 px-3 py-2 text-left transition hover:bg-gold-soft/50"
+                    >
+                      <span className="text-xs font-medium text-ink">
+                        {item.name}
+                      </span>
+                      <span className="text-[11px] text-muted">
+                        <span className="font-mono text-gold-dark">
+                          {item.sku}
+                        </span>{" "}
+                        · {item.category_name}
+                        {item.brand_name ? ` · ${item.brand_name}` : ""}
+                        {item.manufacturer_name
+                          ? ` · ${item.manufacturer_name}`
+                          : ""}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
           </div>
           <div>
             <label className="field-label">Product code *</label>
@@ -827,6 +1175,44 @@ export function CreateProductPanel({
               className="input font-mono"
             />
           </div>
+
+          {!isEditMode && selectedExistingProduct && (
+            <div className="sm:col-span-2 flex flex-col gap-3 rounded-sm border border-gold/50 bg-gold-soft/60 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0 text-xs">
+                <p className="font-semibold uppercase tracking-[0.1em] text-gold-dark text-[11px]">
+                  Existing product selected · {selectedExistingProduct.sku}
+                </p>
+                <p className="mt-0.5 text-ink-soft">
+                  Specs &amp; certificates were not overwritten. Copy them as an
+                  editable draft, and enter your own unique Product Code (SKU),
+                  Price &amp; Distributor.
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  disabled={copyingSpecs}
+                  onClick={() =>
+                    handleCopySpecsFromProduct(selectedExistingProduct.id)
+                  }
+                  className="btn-gold !py-1.5"
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  {copyingSpecs
+                    ? "Copying…"
+                    : "Copy specs from existing product"}
+                </button>
+                <button
+                  type="button"
+                  aria-label="Dismiss"
+                  onClick={() => setSelectedExistingProduct(null)}
+                  className="cursor-pointer p-1 text-muted hover:text-ink"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
           <div>
             <label className="field-label">Country of origin</label>
             <input
@@ -926,6 +1312,30 @@ export function CreateProductPanel({
         }
       >
         <div className="space-y-6">
+          {specDraftSource && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-gold/50 bg-gold-soft/70 px-4 py-2.5 text-xs">
+              <div className="flex items-center gap-2">
+                <span className="rounded-sm bg-gold px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-paper">
+                  Draft · Needs review
+                </span>
+                <span className="text-ink-soft">
+                  Specs &amp; certificates copied from{" "}
+                  <strong className="font-mono text-ink">
+                    {specDraftSource.sku}
+                  </strong>{" "}
+                  — review and adjust values before saving.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSpecDraftSource(null)}
+                className="cursor-pointer text-[11px] font-semibold uppercase tracking-[0.1em] text-gold-dark hover:text-ink"
+              >
+                Mark reviewed
+              </button>
+            </div>
+          )}
+
           {isChemicalCategory && (
             <div className="flex items-start gap-3 border-l-2 border-gold bg-gold-soft/70 px-4 py-3.5 text-xs text-ink">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-gold-dark" />
@@ -1504,13 +1914,28 @@ export function CreateProductPanel({
         </div>
       </Section>
 
-      <div className="flex justify-end border-t border-line pt-6 sm:pt-8">
+      <div className="flex justify-end gap-3 border-t border-line pt-6 sm:pt-8">
+        {isEditMode && onCancelEdit && (
+          <button
+            type="button"
+            onClick={onCancelEdit}
+            className="btn-outline w-full sm:w-auto !px-6 !py-3"
+          >
+            Cancel
+          </button>
+        )}
         <button
           type="submit"
           disabled={submitting}
           className="btn-primary w-full sm:w-auto !px-8 !py-3"
         >
-          {submitting ? "Saving…" : "Save product"}
+          {submitting
+            ? isEditMode
+              ? "Updating…"
+              : "Saving…"
+            : isEditMode
+              ? "Update product"
+              : "Save product"}
         </button>
       </div>
     </form>

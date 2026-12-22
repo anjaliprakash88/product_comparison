@@ -347,11 +347,43 @@ export function fetchProducts(options: {
   );
 }
 
+export function fetchProductDetail(productId: number): Promise<Product> {
+  return requestJson<Product>(`/api/backend/products/${productId}`);
+}
+
 export function createProduct(payload: CreateProductPayload): Promise<Product> {
   return requestJson<Product>("/api/backend/products", {
     method: "POST",
     body: JSON.stringify(payload),
   });
+}
+
+export function updateProduct(
+  productId: number,
+  payload: Partial<CreateProductPayload>
+): Promise<Product> {
+  return requestJson<Product>(`/api/backend/products/${productId}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteProduct(productId: number): Promise<void> {
+  const res = await fetch(`/api/backend/products/${productId}`, {
+    method: "DELETE",
+  });
+  if (!res.ok && res.status !== 204) {
+    let data: unknown = null;
+    try {
+      data = await res.json();
+    } catch {
+      // ignore
+    }
+    throw new ApiError(
+      extractErrorMessage(data, `Failed to delete product (${res.status})`),
+      res.status
+    );
+  }
 }
 
 // Product General Documents (Multipart Upload, Delete, Download URL)
@@ -513,7 +545,7 @@ export function compareProducts(
   requirementId?: number | null
 ): Promise<ComparisonMatrix> {
   const payload: { product_ids?: number[]; requirement_id?: number } = {};
-  if (productIds && productIds.length >= 2) {
+  if (productIds && productIds.length >= 1) {
     payload.product_ids = productIds;
   }
   if (requirementId) {
@@ -535,7 +567,7 @@ export function saveComparison(payload: {
     product_ids?: number[];
     requirement_id?: number;
   } = { title: payload.title };
-  if (payload.product_ids && payload.product_ids.length >= 2) {
+  if (payload.product_ids && payload.product_ids.length >= 1) {
     body.product_ids = payload.product_ids;
   }
   if (payload.requirement_id) {
@@ -551,7 +583,7 @@ export function fetchSavedComparisons(): Promise<SavedComparisonRecord[]> {
   return requestJson<SavedComparisonRecord[]>("/api/backend/comparisons");
 }
 
-// Tenders & BOQ Sourcing
+// Tenders & Unified Procurement Workflow
 export function fetchTenders(options?: {
   status?: string;
   tenderType?: string;
@@ -642,6 +674,23 @@ export async function uploadTenderDocuments(payload: {
   }
 
   return (await res.json()) as TenderDocumentItem[];
+}
+
+export function deleteTenderDocument(
+  tenderId: number,
+  docId: number
+): Promise<{ deleted: boolean }> {
+  return requestJson<{ deleted: boolean }>(
+    `/api/backend/tenders/${tenderId}/documents/${docId}`,
+    { method: "DELETE" }
+  );
+}
+
+export function getTenderDocumentDownloadUrl(
+  tenderId: number,
+  docId: number
+): string {
+  return `/api/backend/tenders/${tenderId}/documents/${docId}/download`;
 }
 
 export function fetchCategoryRequirementTemplate(
@@ -786,6 +835,7 @@ export function createRequirementSelection(
   requirementId: number,
   payload: {
     product: number;
+    supplier_offer?: number | null;
     selected_quantity: string;
     compliance_notes?: string;
   }

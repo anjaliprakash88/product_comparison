@@ -10,6 +10,7 @@ import {
   Menu,
   PlusCircle,
   Scale,
+  Settings,
   Tags,
   X,
   type LucideIcon,
@@ -35,12 +36,16 @@ import type {
   SaveComparisonResponse,
   Supplier,
 } from "@/types/api";
-import { ComparisonPanel } from "./ComparisonPanel";
+import {
+  ComparisonPanel,
+  type ComparisonReferenceMode,
+} from "./ComparisonPanel";
 import { CreateProductPanel } from "./CreateProductPanel";
 import { LoginView } from "./LoginView";
 import { PortalAccessPanel } from "./PortalAccessPanel";
 import { SavedComparisonsPanel } from "./SavedComparisonsPanel";
 import { SelectProductWorkbench } from "./SelectProductWorkbench";
+import { SettingsPanel } from "./SettingsPanel";
 import { SupplierOffersPanel } from "./SupplierOffersPanel";
 import { TendersPanel } from "./TendersPanel";
 
@@ -51,7 +56,8 @@ type TabId =
   | "compare"
   | "portal"
   | "tenders"
-  | "saved";
+  | "saved"
+  | "settings";
 
 const VALID_TABS: Set<TabId> = new Set([
   "select",
@@ -61,6 +67,7 @@ const VALID_TABS: Set<TabId> = new Set([
   "portal",
   "tenders",
   "saved",
+  "settings",
 ]);
 
 interface NavItem {
@@ -82,7 +89,7 @@ const NAV_GROUPS: { heading: string; items: NavItem[] }[] = [
     heading: "Sourcing",
     items: [
       { id: "tenders", label: "Tenders & BOQ", icon: ClipboardList },
-      { id: "portal", label: "Portal & Gmail", icon: Globe2 },
+      { id: "portal", label: "Buyer Portals", icon: Globe2 },
     ],
   },
   {
@@ -91,6 +98,10 @@ const NAV_GROUPS: { heading: string; items: NavItem[] }[] = [
       { id: "compare", label: "Comparison", icon: Scale },
       { id: "saved", label: "Saved Reports", icon: Archive },
     ],
+  },
+  {
+    heading: "Account",
+    items: [{ id: "settings", label: "Settings", icon: Settings }],
   },
 ];
 
@@ -135,21 +146,73 @@ export function WorkspaceApp() {
   const [productsRefreshKey, setProductsRefreshKey] = useState(0);
   const [savedRefreshKey, setSavedRefreshKey] = useState(0);
 
-  // Portal -> Tenders cross-link filter
+  // Portal -> Tenders cross-link filter & Back-to-Tender target
   const [tendersPortalFilterId, setTendersPortalFilterId] = useState<
     number | null
   >(null);
+  const [activeTenderReturnId, setActiveTenderReturnId] = useState<
+    number | null
+  >(null);
 
-  // Comparison state
+  // Active product being edited in CreateProductPanel
+  const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+
+  // Comparison state (supports Existing Product & Tender Requirement reference modes)
   const [selectedProducts, setSelectedProducts] = useState<Product[]>([]);
+  const [comparisonMode, setComparisonMode] =
+    useState<ComparisonReferenceMode>(() => {
+      if (typeof window !== "undefined") {
+        const ref = new URLSearchParams(window.location.search).get("ref");
+        if (ref === "requirement") return "requirement";
+      }
+      return "product";
+    });
+  const [comparisonTenderId, setComparisonTenderId] = useState<number | null>(
+    () => {
+      if (typeof window !== "undefined") {
+        const val = Number(
+          new URLSearchParams(window.location.search).get("tender")
+        );
+        if (Number.isInteger(val) && val > 0) return val;
+      }
+      return null;
+    }
+  );
   const [matrix, setMatrix] = useState<ComparisonMatrix | null>(null);
   const [matrixProductIds, setMatrixProductIds] = useState<number[]>([]);
   const [matrixRequirementId, setMatrixRequirementId] = useState<number | null>(
-    null
+    () => {
+      if (typeof window !== "undefined") {
+        const val = Number(
+          new URLSearchParams(window.location.search).get("requirement")
+        );
+        if (Number.isInteger(val) && val > 0) return val;
+      }
+      return null;
+    }
   );
   const [matrixLoading, setMatrixLoading] = useState(false);
   const [matrixError, setMatrixError] = useState<string | null>(null);
   const [activeSavedId, setActiveSavedId] = useState<number | null>(null);
+  const [returnToComparisonContext, setReturnToComparisonContext] = useState<{
+    tenderId: number;
+    requirementId: number;
+  } | null>(null);
+
+  // Persist tab & tender/BOQ comparison reference context in URL for page refresh safety
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams();
+    params.set("tab", activeTab);
+    if (activeTab === "compare" && comparisonMode === "requirement") {
+      params.set("ref", "requirement");
+      if (comparisonTenderId) params.set("tender", String(comparisonTenderId));
+      if (matrixRequirementId)
+        params.set("requirement", String(matrixRequirementId));
+    }
+    const nextUrl = `${window.location.pathname}?${params.toString()}`;
+    window.history.replaceState(null, "", nextUrl);
+  }, [activeTab, comparisonMode, comparisonTenderId, matrixRequirementId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -225,44 +288,93 @@ export function WorkspaceApp() {
     );
   }
 
-  async function runComparison(options: {
-    ids?: number[];
-    requirementId?: number | null;
-    savedId?: number | null;
-  }) {
-    const ids = options.ids ?? [];
-    const reqId = options.requirementId ?? null;
-    if (ids.length < 2 && !reqId) return;
+  const runComparison = useCallback(
+    async (options: {
+      ids?: number[];
+      requirementId?: number | null;
+      tenderId?: number | null;
+      savedId?: number | null;
+    }) => {
+      const ids = options.ids ?? [];
+      const reqId = options.requirementId ?? null;
+      if (!reqId && ids.length < 2) return;
 
-    setActiveTab("compare");
-    setMatrixLoading(true);
-    setMatrixError(null);
-    setActiveSavedId(options.savedId ?? null);
-    setMatrixProductIds(ids);
-    setMatrixRequirementId(reqId);
+      setActiveTab("compare");
+      setComparisonMode(reqId ? "requirement" : "product");
+      if (options.tenderId !== undefined) {
+        setComparisonTenderId(options.tenderId);
+      }
+      setMatrixLoading(true);
+      setMatrixError(null);
+      setActiveSavedId(options.savedId ?? null);
+      setMatrixProductIds(ids);
+      setMatrixRequirementId(reqId);
 
-    try {
-      const res = await compareProducts(
-        ids.length >= 2 ? ids : undefined,
-        reqId
-      );
-      setMatrix(res);
-      if (ids.length < 2 && res.products.length >= 2) {
-        setMatrixProductIds(res.products.map((p) => p.product_id));
+      try {
+        const res = await compareProducts(
+          ids.length >= 1 ? ids : undefined,
+          reqId
+        );
+        setMatrix(res);
+        if (res.requirement_baseline?.tender_id) {
+          setComparisonTenderId(res.requirement_baseline.tender_id);
+        }
+        if (ids.length === 0 && res.products.length >= 1) {
+          setMatrixProductIds(res.products.map((p) => p.product_id));
+        }
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          handleAuthExpired();
+          return;
+        }
+        setMatrix(null);
+        setMatrixError(
+          err instanceof Error ? err.message : "Failed to compare products."
+        );
+      } finally {
+        setMatrixLoading(false);
       }
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) {
-        handleAuthExpired();
-        return;
-      }
+    },
+    [handleAuthExpired]
+  );
+
+  const handleOpenTenderComparison = useCallback(
+    (tenderId: number, requirementId: number) => {
+      setComparisonMode("requirement");
+      setComparisonTenderId(tenderId);
+      setMatrixRequirementId(requirementId);
       setMatrix(null);
-      setMatrixError(
-        err instanceof Error ? err.message : "Failed to compare products."
-      );
-    } finally {
-      setMatrixLoading(false);
-    }
-  }
+      setMatrixError(null);
+      setMatrixProductIds([]);
+      setActiveSavedId(null);
+      setActiveTab("compare");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    },
+    []
+  );
+
+  const handleSelectTenderRequirement = useCallback(
+    (nextTenderId: number | null, nextReqId: number | null) => {
+      setComparisonTenderId(nextTenderId);
+      setMatrixRequirementId(nextReqId);
+      setMatrix(null);
+      setMatrixError(null);
+      setMatrixProductIds([]);
+      setActiveSavedId(null);
+    },
+    []
+  );
+
+  const handleRunRequirementComparison = useCallback(
+    (reqId: number, ids: number[]) => {
+      void runComparison({
+        ids,
+        requirementId: reqId,
+        savedId: null,
+      });
+    },
+    [runComparison]
+  );
 
   async function handleRunComparison() {
     if (selectedProducts.length < 2) return;
@@ -290,11 +402,13 @@ export function WorkspaceApp() {
     return <LoginView onSuccess={(user) => setUsername(user)} />;
   }
 
-  const allSuppliers = [...manufacturers, ...distributors];
   const activeLabel =
     ALL_NAV_ITEMS.find((item) => item.id === activeTab)?.label ?? "";
 
   function goToTab(id: TabId) {
+    if (id === "create") {
+      setEditingProduct(null);
+    }
     setActiveTab(id);
     setMobileNavOpen(false);
   }
@@ -485,6 +599,11 @@ export function WorkspaceApp() {
             brands={brands}
             selectedProducts={selectedProducts}
             onToggleProduct={handleToggleProduct}
+            onEditProduct={(product) => {
+              setEditingProduct(product);
+              setActiveTab("create");
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            }}
             onRunComparison={handleRunComparison}
             onAuthExpired={handleAuthExpired}
             refreshKey={productsRefreshKey}
@@ -492,41 +611,132 @@ export function WorkspaceApp() {
         )}
 
         {activeTab === "create" && (
-          <CreateProductPanel
-            categories={categories}
-            classifications={classifications}
-            brands={brands}
-            manufacturers={manufacturers}
-            distributors={distributors}
-            contacts={contacts}
-            onMasterDataCreated={() => setMasterRefreshKey((k) => k + 1)}
-            onProductCreated={() => setProductsRefreshKey((k) => k + 1)}
-            onAuthExpired={handleAuthExpired}
-          />
+          <div className="space-y-4">
+            {returnToComparisonContext && (
+              <div className="card border-gold/40 bg-gold-soft/50 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="text-ink">
+                  Adding a catalogue product for Tender BOQ comparison. Your
+                  tender &amp; BOQ context is preserved.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const ctx = returnToComparisonContext;
+                    setReturnToComparisonContext(null);
+                    handleOpenTenderComparison(ctx.tenderId, ctx.requirementId);
+                  }}
+                  className="btn-primary !py-1.5 text-xs"
+                >
+                  Return to BOQ Comparison
+                </button>
+              </div>
+            )}
+            <CreateProductPanel
+              key={editingProduct ? `edit-${editingProduct.id}` : "new-product"}
+              editingProduct={editingProduct}
+              categories={categories}
+              classifications={classifications}
+              brands={brands}
+              manufacturers={manufacturers}
+              distributors={distributors}
+              contacts={contacts}
+              onMasterDataCreated={() => setMasterRefreshKey((k) => k + 1)}
+              onProductCreated={(savedProduct) => {
+                setProductsRefreshKey((k) => k + 1);
+                setSelectedProducts((prev) =>
+                  prev.map((p) => (p.id === savedProduct.id ? savedProduct : p))
+                );
+                if (editingProduct) {
+                  setEditingProduct(null);
+                  setActiveTab("select");
+                }
+              }}
+              onCancelEdit={() => {
+                setEditingProduct(null);
+                setActiveTab("select");
+              }}
+              onAuthExpired={handleAuthExpired}
+            />
+          </div>
         )}
 
         {activeTab === "offers" && (
-          <SupplierOffersPanel
-            categories={categories}
-            classifications={classifications}
-            brands={brands}
-            onAuthExpired={handleAuthExpired}
-          />
+          <div className="space-y-4">
+            {returnToComparisonContext && (
+              <div className="card border-gold/40 bg-gold-soft/50 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="text-ink">
+                  Managing supplier offers for Tender BOQ comparison. Your
+                  tender &amp; BOQ context is preserved.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const ctx = returnToComparisonContext;
+                    setReturnToComparisonContext(null);
+                    handleOpenTenderComparison(ctx.tenderId, ctx.requirementId);
+                  }}
+                  className="btn-primary !py-1.5 text-xs"
+                >
+                  Return to BOQ Comparison
+                </button>
+              </div>
+            )}
+            <SupplierOffersPanel
+              categories={categories}
+              classifications={classifications}
+              brands={brands}
+              onAuthExpired={handleAuthExpired}
+            />
+          </div>
         )}
 
         {activeTab === "compare" && (
           <ComparisonPanel
             matrix={matrix}
             productIds={matrixProductIds}
+            referenceMode={comparisonMode}
+            onReferenceModeChange={(mode) => {
+              setComparisonMode(mode);
+              setMatrixError(null);
+              if (mode === "product" && matrix?.requirement_baseline) {
+                setMatrix(null);
+                setMatrixRequirementId(null);
+              }
+            }}
+            tenderId={comparisonTenderId}
             requirementId={matrixRequirementId}
+            onSelectTenderRequirement={handleSelectTenderRequirement}
+            onRunRequirementComparison={handleRunRequirementComparison}
+            brands={brands}
             loading={matrixLoading}
             error={matrixError}
             activeSavedId={activeSavedId}
+            productsRefreshKey={productsRefreshKey}
             onSaved={handleSavedComparison}
             onGoToProducts={() => setActiveTab("select")}
-            onBackToTender={
-              matrixRequirementId ? () => setActiveTab("tenders") : undefined
-            }
+            onGoToAddProduct={() => {
+              if (comparisonTenderId && matrixRequirementId) {
+                setReturnToComparisonContext({
+                  tenderId: comparisonTenderId,
+                  requirementId: matrixRequirementId,
+                });
+              }
+              setEditingProduct(null);
+              setActiveTab("create");
+            }}
+            onGoToOffers={() => {
+              if (comparisonTenderId && matrixRequirementId) {
+                setReturnToComparisonContext({
+                  tenderId: comparisonTenderId,
+                  requirementId: matrixRequirementId,
+                });
+              }
+              setActiveTab("offers");
+            }}
+            onBackToTender={(tid) => {
+              setActiveTenderReturnId(tid);
+              setActiveTab("tenders");
+            }}
             onAuthExpired={handleAuthExpired}
           />
         )}
@@ -537,26 +747,30 @@ export function WorkspaceApp() {
               setTendersPortalFilterId(portalId);
               setActiveTab("tenders");
             }}
+            onOpenSettings={() => goToTab("settings")}
+            onAuthExpired={handleAuthExpired}
+          />
+        )}
+
+        {activeTab === "settings" && (
+          <SettingsPanel
+            username={username}
+            onGoToPortals={() => goToTab("portal")}
             onAuthExpired={handleAuthExpired}
           />
         )}
 
         {activeTab === "tenders" && (
           <TendersPanel
-            key={tendersPortalFilterId ?? "all"}
+            key={`${tendersPortalFilterId ?? "all"}-${activeTenderReturnId ?? "list"}`}
             categories={categories}
             classifications={classifications}
-            suppliers={allSuppliers}
             initialPortalFilterId={tendersPortalFilterId}
-            onCompareRequirement={(reqId, prodIds) =>
-              runComparison({
-                ids: prodIds,
-                requirementId: reqId,
-                savedId: null,
-              })
+            initialTenderId={activeTenderReturnId}
+            onCompareRequirement={(tenderId, reqId) =>
+              handleOpenTenderComparison(tenderId, reqId)
             }
             onGoToPortals={() => setActiveTab("portal")}
-            onProductCreated={() => setProductsRefreshKey((k) => k + 1)}
             onAuthExpired={handleAuthExpired}
           />
         )}

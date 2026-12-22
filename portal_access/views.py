@@ -1,3 +1,4 @@
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.utils import timezone
 from rest_framework import generics, status
 from rest_framework.permissions import IsAuthenticated
@@ -8,12 +9,15 @@ from google_integration.services import (
     GmailConfigError,
     GmailNotConnectedError,
     GmailSendError,
-    fetch_latest_reply,
 )
 from portal_access.models import BuyerPortalAccess
 from portal_access.selectors import get_buyer_portal_access_queryset
 from portal_access.serializers import BuyerPortalAccessSerializer
-from portal_access.services import send_buyer_portal_email
+from portal_access.services import (
+    create_buyer_portal_access,
+    send_buyer_portal_email,
+    sync_portal_reply,
+)
 
 
 # =======================================================================
@@ -59,34 +63,33 @@ class BuyerPortalAccessListCreateView(generics.ListCreateAPIView):
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        portal = serializer.save()
-        _stamp_approval_if_needed(portal)
 
+        validated = dict(serializer.validated_data)
+        mode = validated.pop("mode", "EMAIL_REQUEST")
         send_email_flag = _parse_bool(request.data.get("send_email"), default=True)
-        email_result = {
-            "email_sent": False,
-            "email_from": None,
-            "email_message_id": "",
-            "email_error": "",
-        }
-        if send_email_flag and portal.buyer_email:
-            try:
-                sent = send_buyer_portal_email(portal, user=request.user)
-                email_result = {
-                    "email_sent": True,
-                    "email_from": sent["from_email"],
-                    "email_message_id": sent["message_id"],
-                    "email_error": "",
-                }
-            except (GmailNotConnectedError, GmailConfigError, GmailSendError) as exc:
-                email_result["email_error"] = str(exc)
-                email_result["connect_url"] = request.build_absolute_uri(
-                    "/api/auth/google/connect/"
-                )
 
-        response_data = dict(serializer.data)
+        try:
+            portal, email_result = create_buyer_portal_access(
+                payload=validated,
+                mode=mode,
+                user=request.user,
+                send_email=send_email_flag,
+            )
+        except DjangoValidationError as exc:
+            detail = (
+                exc.message_dict if hasattr(exc, "message_dict") else {"detail": exc.messages}
+            )
+            return Response(detail, status=status.HTTP_400_BAD_REQUEST)
+
+        if email_result.get("email_error"):
+            email_result["connect_url"] = request.build_absolute_uri(
+                "/api/auth/google/connect/"
+            )
+
+        out_serializer = self.get_serializer(portal)
+        response_data = dict(out_serializer.data)
         response_data.update(email_result)
-        headers = self.get_success_headers(serializer.data)
+        headers = self.get_success_headers(out_serializer.data)
         return Response(response_data, status=status.HTTP_201_CREATED, headers=headers)
 
 
@@ -99,6 +102,7 @@ class BuyerPortalAccessDetailView(generics.RetrieveUpdateDestroyAPIView):
     permission_classes = [IsAuthenticated]
 
     def perform_update(self, serializer):
+        serializer.validated_data.pop("mode", None)
         portal = serializer.save()
         _stamp_approval_if_needed(portal)
 
@@ -163,43 +167,16 @@ class BuyerPortalAccessCheckReplyView(generics.GenericAPIView):
     def post(self, request, *args, **kwargs):
         portal = self.get_object()
         try:
-            reply = fetch_latest_reply(
-                thread_id=portal.gmail_thread_id,
-                sent_message_id=portal.gmail_message_id,
-                buyer_email=portal.buyer_email,
-                user=request.user,
-            )
+            reply_found, is_new = sync_portal_reply(portal, user=request.user)
         except (GmailNotConnectedError, GmailConfigError) as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         except GmailSendError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
 
-        portal.last_reply_checked_at = timezone.now()
-        update_fields = ["last_reply_checked_at", "updated_at"]
-        if reply:
-            portal.reply_received = True
-            portal.reply_message_id = reply.get("id", "")
-            portal.reply_from = reply.get("from", "")
-            portal.reply_subject = reply.get("subject", "")
-            portal.reply_snippet = reply.get("snippet", "")
-            portal.reply_body = reply.get("body", "")
-            portal.reply_received_at = reply.get("received_at")
-            update_fields.extend(
-                [
-                    "reply_received",
-                    "reply_message_id",
-                    "reply_from",
-                    "reply_subject",
-                    "reply_snippet",
-                    "reply_body",
-                    "reply_received_at",
-                ]
-            )
-        portal.save(update_fields=update_fields)
-
         return Response(
             {
-                "reply_found": bool(reply),
+                "reply_found": reply_found,
+                "is_new_reply": is_new,
                 "portal": BuyerPortalAccessSerializer(portal).data,
             },
             status=status.HTTP_200_OK,

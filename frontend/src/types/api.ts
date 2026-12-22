@@ -236,6 +236,9 @@ export interface ComparisonProductColumn {
     document_type_display: string;
   }[];
   compliance_status: string;
+  technical_match_percent?: number | null;
+  mandatory_issues?: string[];
+  has_mandatory_mismatch?: boolean;
   unit_price: string;
   unit_price_usd?: string | null;
   unit_price_aed?: string | null;
@@ -257,10 +260,18 @@ export interface ComparisonPriceSummary {
   usd_to_aed_rate: string;
 }
 
+export type ComparisonCellStatus =
+  | "match"
+  | "partial_match"
+  | "mismatch"
+  | "not_provided"
+  | "not_applicable";
+
 export interface ComparisonRow {
   criterion: string;
   required?: string;
   values: Record<string, string>;
+  statuses?: Record<string, ComparisonCellStatus>;
 }
 
 export interface ComparisonValidation {
@@ -414,6 +425,22 @@ export const PORTAL_REQUEST_STATUSES: {
   { value: "REJECTED", label: "Rejected" },
 ];
 
+export type PortalAccessMode = "EMAIL_REQUEST" | "DIRECT_ACCESS";
+
+export const RECEIVED_VIA_OPTIONS: string[] = [
+  "Email",
+  "Phone",
+  "Direct Portal",
+  "External Source",
+];
+
+export const SUBMITTED_DOCUMENT_OPTIONS: string[] = [
+  "Trade License",
+  "TRN Certificate",
+  "ISO 9001",
+  "Company Profile",
+];
+
 export interface BuyerPortalAccessRecord {
   id: number;
   country: string;
@@ -432,6 +459,7 @@ export interface BuyerPortalAccessRecord {
   portal_url: string;
   portal_username: string;
   portal_credentials_notes: string;
+  received_via?: string;
   gmail_message_id: string;
   gmail_thread_id: string;
   email_sent_from: string;
@@ -453,17 +481,19 @@ export interface BuyerPortalAccessRecord {
 }
 
 export interface CreatePortalAccessPayload {
+  mode?: PortalAccessMode;
   country: string;
   state?: string;
   emirate?: PortalEmirate | "";
   buyer_company: string;
   source_portal: PortalSourceType;
   buyer_email: string;
-  submitted_documents?: string;
+  submitted_documents?: string | string[];
   request_status?: PortalRequestStatus;
   portal_url?: string;
   portal_username?: string;
   portal_credentials_notes?: string;
+  received_via?: string;
   send_email?: boolean;
 }
 
@@ -590,14 +620,21 @@ export type TenderDocType =
   | "boq"
   | "technical"
   | "terms"
-  | "other";
+  | "other"
+  | "final_quotation"
+  | "submission_document";
 
 export const TENDER_DOC_TYPES: { value: TenderDocType; label: string }[] = [
-  { value: "boq", label: "BOQ — Bill of Quantities" },
-  { value: "specification", label: "Specification Document" },
+  { value: "specification", label: "Specification PDF" },
+  { value: "boq", label: "BOQ" },
   { value: "technical", label: "Technical Requirements" },
-  { value: "terms", label: "Terms & Conditions" },
-  { value: "other", label: "Other Supporting Document" },
+  { value: "terms", label: "Terms and Conditions" },
+  { value: "other", label: "Other Supporting Documents" },
+];
+
+export const SUBMISSION_DOC_TYPES: { value: TenderDocType; label: string }[] = [
+  { value: "final_quotation", label: "Final Quotation" },
+  { value: "submission_document", label: "Submission Document" },
 ];
 
 export interface TenderDocumentItem {
@@ -645,6 +682,10 @@ export interface TenderProductSelectionItem {
   product_name: string;
   product_sku: string;
   product_code?: string;
+  supplier_offer?: number | null;
+  supplier_name?: string | null;
+  offer_unit_price?: string | null;
+  offer_currency?: string | null;
   selected_quantity: string;
   compliance_notes: string;
   selected_at: string;
@@ -687,6 +728,8 @@ export interface TenderRecord {
   id: number;
   buyer_portal: number;
   buyer_company: string;
+  buyer_country?: string;
+  buyer_location?: string;
   tender_number: string;
   tender_type: TenderType;
   tender_type_display?: string;
@@ -813,6 +856,8 @@ export interface ComplianceSheetSelectionItem {
   product_sku: string;
   product_name: string;
   manufacturer_name: string | null;
+  supplier_offer_id?: number | null;
+  supplier_name?: string | null;
   unit_price: string | null;
   currency: string;
   selected_quantity: string;
@@ -859,11 +904,19 @@ export interface TenderComplianceSheet {
 export interface TenderResponsePackage {
   tender_id: number;
   tender_number: string;
+  tender_type?: TenderType;
   status: TenderStatus;
   submission_mode: string;
   compliance_sheet: TenderComplianceSheet;
   selected_product_ids: number[];
   tender_documents: {
+    id: number;
+    doc_type: TenderDocType;
+    doc_type_display: string;
+    title: string;
+    file_url: string | null;
+  }[];
+  submission_documents?: {
     id: number;
     doc_type: TenderDocType;
     doc_type_display: string;

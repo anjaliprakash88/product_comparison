@@ -58,6 +58,12 @@ class BuyerPortalAccess(models.Model):
     portal_url = models.URLField(blank=True)
     portal_username = models.CharField(max_length=150, blank=True)
     portal_credentials_notes = models.TextField(blank=True)
+    received_via = models.CharField(
+        max_length=50,
+        blank=True,
+        default="",
+        help_text="Source channel for direct portal credentials (e.g. Email, Phone, External Source)",
+    )
 
     # Gmail OAuth email & reply tracking
     gmail_message_id = models.CharField(max_length=128, blank=True)

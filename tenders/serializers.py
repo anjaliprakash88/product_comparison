@@ -180,12 +180,15 @@ class CandidateProductSerializer(serializers.ModelSerializer):
 
 
 # =======================================================================
-# Final Selected Product for BOQ Requirement Serializer
+# Final Selected Product & Optional Supplier Offer Serializer
 # =======================================================================
 class TenderProductSelectionSerializer(serializers.ModelSerializer):
     product_name = serializers.CharField(source="product.name", read_only=True)
     product_sku = serializers.CharField(source="product.sku", read_only=True)
     product_code = serializers.CharField(source="product.sku", read_only=True)
+    supplier_name = serializers.SerializerMethodField()
+    offer_unit_price = serializers.SerializerMethodField()
+    offer_currency = serializers.SerializerMethodField()
 
     class Meta:
         model = TenderProductSelection
@@ -196,11 +199,30 @@ class TenderProductSelectionSerializer(serializers.ModelSerializer):
             "product_name",
             "product_sku",
             "product_code",
+            "supplier_offer",
+            "supplier_name",
+            "offer_unit_price",
+            "offer_currency",
             "selected_quantity",
             "compliance_notes",
             "selected_at",
         ]
         read_only_fields = ["requirement", "selected_at"]
+
+    def get_supplier_name(self, obj: TenderProductSelection) -> str | None:
+        if obj.supplier_offer_id:
+            return obj.supplier_offer.supplier_product.supplier.supplier_name
+        return None
+
+    def get_offer_unit_price(self, obj: TenderProductSelection) -> str | None:
+        if obj.supplier_offer_id:
+            return str(obj.supplier_offer.unit_price)
+        return None
+
+    def get_offer_currency(self, obj: TenderProductSelection) -> str | None:
+        if obj.supplier_offer_id:
+            return obj.supplier_offer.currency
+        return None
 
 
 # =======================================================================
@@ -296,13 +318,21 @@ class TenderRequirementSerializer(serializers.ModelSerializer):
 
 
 # =======================================================================
-# Tender Master Serializer
+# Unified Tender Master Serializer (Same Workflow for All Tender Types)
 # =======================================================================
 class TenderSerializer(serializers.ModelSerializer):
     documents = TenderDocumentSerializer(many=True, read_only=True)
     requirements = TenderRequirementSerializer(many=True, required=False)
     buyer_company = serializers.CharField(
         source="buyer_portal.buyer_company",
+        read_only=True,
+    )
+    buyer_country = serializers.CharField(
+        source="buyer_portal.country",
+        read_only=True,
+    )
+    buyer_location = serializers.CharField(
+        source="buyer_portal.location_display",
         read_only=True,
     )
     tender_type_display = serializers.CharField(
@@ -320,6 +350,8 @@ class TenderSerializer(serializers.ModelSerializer):
             "id",
             "buyer_portal",
             "buyer_company",
+            "buyer_country",
+            "buyer_location",
             "tender_number",
             "tender_type",
             "tender_type_display",

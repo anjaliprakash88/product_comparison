@@ -44,13 +44,18 @@ class Tender(models.Model):
     reference_url = models.URLField(blank=True)
     issued_date = models.DateField(null=True, blank=True)
     deadline_date = models.DateField(null=True, blank=True)
-    currency = models.CharField(max_length=10, default="AED")
+    currency = models.CharField(max_length=10, blank=True, default="AED")
     source_method = models.CharField(max_length=50, default="Manual Entry")
     status = models.CharField(
-        max_length=20,
+        max_length=30,
         choices=Status.choices,
         default=Status.DRAFT,
     )
+    requires_boq = models.BooleanField(default=True)
+    requires_product_sourcing = models.BooleanField(default=True)
+    requires_product_comparison = models.BooleanField(default=True)
+    requires_commercial_quotation = models.BooleanField(default=True)
+    type_requirements_data = models.JSONField(default=dict, blank=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
@@ -73,11 +78,13 @@ class Tender(models.Model):
 # =======================================================================
 class TenderDocument(models.Model):
     class DocType(models.TextChoices):
-        SPECIFICATION = "specification", "Specification Document"
-        BOQ           = "boq", "BOQ - Bill of Quantities"
-        TECHNICAL     = "technical", "Technical Requirements"
-        TERMS         = "terms", "Terms & Conditions"
-        OTHER         = "other", "Other Supporting Document"
+        SPECIFICATION       = "specification", "Specification PDF"
+        BOQ                 = "boq", "BOQ"
+        TECHNICAL           = "technical", "Technical Requirements"
+        TERMS               = "terms", "Terms and Conditions"
+        OTHER               = "other", "Other Supporting Documents"
+        FINAL_QUOTATION     = "final_quotation", "Final Quotation"
+        SUBMISSION_DOCUMENT = "submission_document", "Submission Document"
 
     tender = models.ForeignKey(
         Tender,
@@ -85,7 +92,7 @@ class TenderDocument(models.Model):
         related_name="documents",
     )
     doc_type = models.CharField(
-        max_length=30,
+        max_length=40,
         choices=DocType.choices,
         default=DocType.OTHER,
     )
@@ -246,6 +253,13 @@ class TenderProductSelection(models.Model):
     product = models.ForeignKey(
         Product,
         on_delete=models.PROTECT,
+        related_name="tender_selections",
+    )
+    supplier_offer = models.ForeignKey(
+        "supplier_offers.SupplierOffer",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
         related_name="tender_selections",
     )
     selected_quantity = models.DecimalField(max_digits=12, decimal_places=2)

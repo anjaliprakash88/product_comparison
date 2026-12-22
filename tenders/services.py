@@ -1,9 +1,11 @@
 from decimal import Decimal
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.utils import timezone
 
 from accreditations.models import ProductCertificate
 from products.models import Product, ProductDocument
+from supplier_offers.models import SupplierOffer
 from suppliers.models import Supplier, SupplierProduct
 from tenders.models import (
     CandidateProduct,
@@ -286,7 +288,35 @@ def create_supplier_product_and_candidate(
 
 
 # =======================================================================
-# Select Product & Allocate Quantity for BOQ Requirement
+# Validate Supplier Offer Eligibility for BOQ Selection
+# =======================================================================
+def _validate_supplier_offer_for_product(
+    product: Product,
+    supplier_offer: SupplierOffer | None,
+) -> None:
+    if supplier_offer is None:
+        return
+    if supplier_offer.supplier_product.product_id != product.id:
+        raise ValidationError(
+            "Selected supplier offer does not belong to the chosen product."
+        )
+    if supplier_offer.offer_status in (
+        SupplierOffer.OfferStatus.EXPIRED,
+        SupplierOffer.OfferStatus.WITHDRAWN,
+    ):
+        raise ValidationError(
+            f"Supplier offer #{supplier_offer.id} is {supplier_offer.get_offer_status_display()} "
+            "and cannot be selected."
+        )
+    today = timezone.now().date()
+    if supplier_offer.valid_until is not None and supplier_offer.valid_until < today:
+        raise ValidationError(
+            f"Supplier offer #{supplier_offer.id} expired on {supplier_offer.valid_until}."
+        )
+
+
+# =======================================================================
+# Select Product & Optional Supplier Offer for BOQ Requirement
 # =======================================================================
 @transaction.atomic
 def select_product_for_requirement(
@@ -294,29 +324,38 @@ def select_product_for_requirement(
     requirement: TenderRequirement,
     product: Product,
     selected_quantity: Decimal,
+    supplier_offer=None,
     compliance_notes: str = "",
     user=None,
 ) -> TenderProductSelection:
-    _validate_product_for_requirement(requirement, product)
+    # Lock BOQ requirement row to guard against concurrent over-allocation
+    locked_req = (
+        TenderRequirement.objects.select_for_update()
+        .select_related("tender", "category")
+        .get(pk=requirement.pk)
+    )
+    _validate_product_for_requirement(locked_req, product)
+    _validate_supplier_offer_for_product(product, supplier_offer)
 
-    if requirement.selections.filter(product=product).exists():
+    if locked_req.selections.filter(product=product).exists():
         raise ValidationError(
-            f"Product '{product.sku}' is already selected for BOQ {requirement.boq_number}. "
+            f"Product '{product.sku}' is already selected for BOQ {locked_req.boq_number}. "
             "Update its selected quantity instead."
         )
 
-    validate_selection_quantity(requirement, selected_quantity)
-    add_candidate_product(requirement, product)
+    validate_selection_quantity(locked_req, selected_quantity)
+    add_candidate_product(locked_req, product)
 
     selection = TenderProductSelection.objects.create(
-        requirement=requirement,
+        requirement=locked_req,
         product=product,
+        supplier_offer=supplier_offer,
         selected_quantity=selected_quantity,
         compliance_notes=compliance_notes,
         selected_by=user if getattr(user, "is_authenticated", False) else None,
     )
 
-    sync_tender_selection_status(requirement.tender)
+    sync_tender_selection_status(locked_req.tender)
     return selection
 
 
@@ -330,10 +369,14 @@ def update_selection(
     selected_quantity: Decimal | None = None,
     compliance_notes: str | None = None,
 ) -> TenderProductSelection:
-    requirement = selection.requirement
+    locked_req = (
+        TenderRequirement.objects.select_for_update()
+        .select_related("tender")
+        .get(pk=selection.requirement_id)
+    )
     if selected_quantity is not None:
         validate_selection_quantity(
-            requirement,
+            locked_req,
             selected_quantity,
             exclude_selection_id=selection.pk,
         )
@@ -343,7 +386,7 @@ def update_selection(
         selection.compliance_notes = compliance_notes
 
     selection.save(update_fields=["selected_quantity", "compliance_notes"])
-    sync_tender_selection_status(requirement.tender)
+    sync_tender_selection_status(locked_req.tender)
     return selection
 
 
@@ -392,12 +435,26 @@ def build_tender_compliance_sheet(tender: Tender) -> dict:
                     if sel.product.manufacturer
                     else None
                 ),
-                "unit_price": (
-                    str(sel.product.unit_price)
-                    if sel.product.unit_price is not None
+                "supplier_offer_id": sel.supplier_offer_id,
+                "supplier_name": (
+                    sel.supplier_offer.supplier_product.supplier.supplier_name
+                    if sel.supplier_offer_id
                     else None
                 ),
-                "currency": sel.product.currency,
+                "unit_price": (
+                    str(sel.supplier_offer.unit_price)
+                    if sel.supplier_offer_id
+                    else (
+                        str(sel.product.unit_price)
+                        if sel.product.unit_price is not None
+                        else None
+                    )
+                ),
+                "currency": (
+                    sel.supplier_offer.currency
+                    if sel.supplier_offer_id
+                    else sel.product.currency
+                ),
                 "selected_quantity": str(sel.selected_quantity),
                 "compliance_notes": sel.compliance_notes,
             }
@@ -511,31 +568,24 @@ def build_tender_response_package(tender: Tender, *, build_uri=None) -> dict:
         for td in tender.documents.all()
     ]
 
+    submission_doc_types = {
+        "final_quotation",
+        "submission_document",
+    }
+    submission_documents_manifest = [
+        d for d in tender_documents_manifest if d["doc_type"] in submission_doc_types
+    ]
+
     return {
         "tender_id": tender.id,
         "tender_number": tender.tender_number,
+        "tender_type": tender.tender_type,
         "status": tender.status,
         "submission_mode": "manual_portal_upload",
         "compliance_sheet": compliance,
         "selected_product_ids": selected_product_ids,
         "tender_documents": tender_documents_manifest,
+        "submission_documents": submission_documents_manifest,
         "product_certificates": certificates_manifest,
         "product_documents": product_documents_manifest,
-        "required_sections": [
-            {"document": "Technical Datasheet", "source": "Selected Product"},
-            {"document": "Product Certificates", "source": "Selected Product"},
-            {"document": "Manufacturer Details", "source": "OEM / Product Master"},
-            {
-                "document": "Compliance Sheet",
-                "source": "Tender Requirement + Selected Product",
-            },
-            {
-                "document": "Commercial Quotation",
-                "source": "Ownbridge (Manual / Later Phase)",
-            },
-            {
-                "document": "Company Documents",
-                "source": "Ownbridge Company Profile",
-            },
-        ],
     }

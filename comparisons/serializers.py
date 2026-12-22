@@ -9,7 +9,7 @@ from comparisons.models import ComparisonItem, ProductComparison
 class CompareProductsRequestSerializer(serializers.Serializer):
     product_ids = serializers.ListField(
         child=serializers.IntegerField(min_value=1),
-        min_length=2,
+        min_length=1,
         required=False,
     )
     requirement_id = serializers.IntegerField(
@@ -19,9 +19,15 @@ class CompareProductsRequestSerializer(serializers.Serializer):
     )
 
     def validate(self, attrs):
-        if not attrs.get("product_ids") and not attrs.get("requirement_id"):
+        product_ids = attrs.get("product_ids")
+        requirement_id = attrs.get("requirement_id")
+        if not product_ids and not requirement_id:
             raise serializers.ValidationError(
-                "Provide 'product_ids' (at least 2) or a 'requirement_id' with shortlisted candidates."
+                "Provide 'product_ids' (at least 2) or a 'requirement_id'."
+            )
+        if not requirement_id and product_ids and len(product_ids) < 2:
+            raise serializers.ValidationError(
+                "Select at least two products for comparison."
             )
         return attrs
 
@@ -33,7 +39,7 @@ class SaveComparisonRequestSerializer(serializers.Serializer):
     title = serializers.CharField(max_length=200)
     product_ids = serializers.ListField(
         child=serializers.IntegerField(min_value=1),
-        min_length=2,
+        min_length=1,
         required=False,
     )
     requirement_id = serializers.IntegerField(
@@ -43,9 +49,15 @@ class SaveComparisonRequestSerializer(serializers.Serializer):
     )
 
     def validate(self, attrs):
-        if not attrs.get("product_ids") and not attrs.get("requirement_id"):
+        product_ids = attrs.get("product_ids")
+        requirement_id = attrs.get("requirement_id")
+        if not product_ids and not requirement_id:
             raise serializers.ValidationError(
-                "Provide 'product_ids' (at least 2) or a 'requirement_id' with shortlisted candidates."
+                "Provide 'product_ids' (at least 2) or a 'requirement_id'."
+            )
+        if not requirement_id and product_ids and len(product_ids) < 2:
+            raise serializers.ValidationError(
+                "Select at least two products for comparison."
             )
         return attrs
 

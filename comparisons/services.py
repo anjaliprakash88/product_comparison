@@ -1,3 +1,6 @@
+import re
+from decimal import Decimal, InvalidOperation
+
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
@@ -155,6 +158,88 @@ def build_requirement_baseline(requirement: TenderRequirement) -> dict:
 
 
 # =======================================================================
+# Specification & Requirement Evaluation Helpers (Normalized Matching)
+# =======================================================================
+_NUM_RE = re.compile(r"-?\d+(?:\.\d+)?")
+
+
+def _extract_number(text: str) -> Decimal | None:
+    match = _NUM_RE.search(text or "")
+    if not match:
+        return None
+    try:
+        return Decimal(match.group(0))
+    except InvalidOperation:
+        return None
+
+
+def _evaluate_spec_match(expected_raw: str, actual_raw: str) -> str:
+    """Compare a product specification value against a BOQ requirement value.
+
+    Returns one of: 'match', 'partial_match', 'mismatch', 'not_provided'.
+    """
+    actual_clean = (actual_raw or "").strip()
+    expected_clean = (expected_raw or "").strip()
+
+    if not actual_clean:
+        return "not_provided"
+    if not expected_clean:
+        return "match"
+
+    exp_lower = expected_clean.lower()
+    act_lower = actual_clean.lower()
+
+    if act_lower == exp_lower:
+        return "match"
+
+    # Handle minimum / maximum threshold phrases (e.g., "Minimum 200", ">= 200", "Max 50")
+    exp_num = _extract_number(exp_lower)
+    act_num = _extract_number(act_lower)
+    if exp_num is not None and act_num is not None:
+        if any(tok in exp_lower for tok in ("min", "minimum", ">=", "at least")):
+            return "match" if act_num >= exp_num else "mismatch"
+        if any(tok in exp_lower for tok in ("max", "maximum", "<=", "at most", "up to")):
+            return "match" if act_num <= exp_num else "mismatch"
+        # Pure numeric equivalence (e.g., "200.0" == "200" or "200°C" == "200 C")
+        exp_stripped = re.sub(r"[\s°]+", "", exp_lower)
+        act_stripped = re.sub(r"[\s°]+", "", act_lower)
+        if exp_stripped == act_stripped or (
+            exp_num == act_num
+            and re.sub(r"[\d.\-\s°]+", "", exp_lower)
+            == re.sub(r"[\d.\-\s°]+", "", act_lower)
+        ):
+            return "match"
+
+    # Normalized token containment (e.g., "SS316" vs "Stainless Steel SS316")
+    if exp_lower in act_lower or act_lower in exp_lower:
+        return "partial_match"
+
+    return "mismatch"
+
+
+def _evaluate_price_against_target(
+    product_price: Decimal | None,
+    product_currency: str,
+    target_price: Decimal | None,
+    target_currency: str,
+) -> str:
+    if target_price is None:
+        return "not_applicable"
+    if product_price is None:
+        return "not_provided"
+
+    p_curr = (product_currency or "USD").upper()
+    t_curr = (target_currency or "AED").upper()
+    if p_curr == t_curr:
+        return "match" if product_price <= target_price else "mismatch"
+    if p_curr in ("USD", "AED") and t_curr in ("USD", "AED"):
+        p_usd = convert_price(product_price, p_curr, "USD")
+        t_usd = convert_price(target_price, t_curr, "USD")
+        return "match" if p_usd <= t_usd else "mismatch"
+    return "not_applicable"
+
+
+# =======================================================================
 # Validate Products for Comparison
 # =======================================================================
 def validate_products_for_comparison(
@@ -167,9 +252,22 @@ def validate_products_for_comparison(
         resolved_ids = [
             cp.product_id for cp in requirement.candidate_products.all()
         ]
+        if not resolved_ids:
+            qs = Product.objects.filter(
+                status=Product.Status.ACTIVE,
+                category_id=requirement.category_id,
+            )
+            if requirement.classification_id:
+                qs = qs.filter(classification_id=requirement.classification_id)
+            resolved_ids = list(qs.values_list("id", flat=True)[:20])
 
     unique_ids = list(dict.fromkeys(resolved_ids or []))
-    if len(unique_ids) < 2:
+    min_required = 1 if requirement is not None else 2
+    if len(unique_ids) < min_required:
+        if requirement is not None:
+            raise ValidationError(
+                "Select at least one active product to compare against this BOQ requirement."
+            )
         raise ValidationError("Select at least two products for comparison.")
 
     products = list(
@@ -235,6 +333,8 @@ def build_comparison_matrix(
     )
 
     req_mandatory_specs = []
+    req_all_specs_by_name = {}
+    req_all_certs = []
     req_mandatory_certs = []
     spec_names = []
 
@@ -242,18 +342,19 @@ def build_comparison_matrix(
         for rspec in requirement.specifications.all():
             if rspec.attribute.name not in spec_names:
                 spec_names.append(rspec.attribute.name)
+            req_all_specs_by_name[rspec.attribute.name] = rspec
             if rspec.is_mandatory:
                 req_mandatory_specs.append(rspec)
+        req_all_certs = list(requirement.certificates.all())
         req_mandatory_certs = [
-            rcert
-            for rcert in requirement.certificates.all()
-            if rcert.is_mandatory
+            rcert for rcert in req_all_certs if rcert.is_mandatory
         ]
 
     columns = []
     product_spec_maps = {}
     product_raw_spec_by_attr_id = {}
     product_category_attr_sets = {}
+    product_cert_eval_by_id = {}
     validation_issues = []
 
     for product in products:
@@ -328,15 +429,83 @@ def build_comparison_matrix(
                 "",
             )
             actual_raw = raw_by_attr_id.get(rspec.attribute_id, "")
-            if not actual_raw:
+            eval_status = _evaluate_spec_match(expected_raw, actual_raw)
+            if eval_status == "not_provided":
                 spec_gaps.append(f"{rspec.attribute.name} (missing)")
-            elif (
-                expected_raw
-                and actual_raw.strip().lower() != expected_raw.strip().lower()
-            ):
+            elif eval_status == "mismatch":
                 spec_gaps.append(
                     f"{rspec.attribute.name} ({actual_raw} != {expected_raw})"
                 )
+
+        # Evaluate overall BOQ certificate status (Match / Partial / Mismatch / Not Provided)
+        cert_status = "not_applicable"
+        if requirement is not None and req_all_certs:
+            matched_cert_count = 0
+            for rcert in req_all_certs:
+                matched_by_id = (
+                    rcert.approval_requirement_id is not None
+                    and rcert.approval_requirement_id in valid_req_ids
+                )
+                matched_by_name = (
+                    rcert.certificate_name.strip().lower() in valid_cert_names
+                )
+                if matched_by_id or matched_by_name:
+                    matched_cert_count += 1
+            if not product_certs:
+                cert_status = "not_provided"
+            elif matched_cert_count == len(req_all_certs) and not missing_mandatory:
+                cert_status = "match"
+            elif matched_cert_count > 0:
+                cert_status = "partial_match"
+            else:
+                cert_status = "mismatch"
+        product_cert_eval_by_id[product.id] = cert_status
+
+        # Compute technical compliance match percentage (technical specs + certs + classification only;
+        # commercial price NEVER overrides a technical or certificate mismatch).
+        technical_match_percent = None
+        mandatory_issues = []
+        if missing_mandatory:
+            mandatory_issues.append(f"Missing Certs: {', '.join(missing_mandatory)}")
+        if expired_certs:
+            mandatory_issues.append(f"Expired Certs: {', '.join(expired_certs)}")
+        if spec_gaps:
+            mandatory_issues.append(f"Spec Gaps: {', '.join(spec_gaps)}")
+
+        if requirement is not None:
+            tech_checks = []
+            if requirement.classification_id:
+                tech_checks.append(
+                    1.0 if product.classification_id == requirement.classification_id else 0.0
+                )
+            for rspec in req_all_specs_by_name.values():
+                expected_raw = _format_raw_spec_value(
+                    rspec.value_text, rspec.value_json, ""
+                )
+                actual_raw = raw_by_attr_id.get(rspec.attribute_id, "")
+                st = _evaluate_spec_match(expected_raw, actual_raw)
+                if st == "match":
+                    tech_checks.append(1.0)
+                elif st == "partial_match":
+                    tech_checks.append(0.5)
+                else:
+                    tech_checks.append(0.0)
+            for rcert in req_all_certs:
+                matched_by_id = (
+                    rcert.approval_requirement_id is not None
+                    and rcert.approval_requirement_id in valid_req_ids
+                )
+                matched_by_name = (
+                    rcert.certificate_name.strip().lower() in valid_cert_names
+                )
+                tech_checks.append(1.0 if (matched_by_id or matched_by_name) else 0.0)
+
+            if tech_checks:
+                technical_match_percent = round(
+                    (sum(tech_checks) / len(tech_checks)) * 100
+                )
+            else:
+                technical_match_percent = 100 if not mandatory_issues else 0
 
         status_parts = []
         if missing_mandatory:
@@ -423,6 +592,9 @@ def build_comparison_matrix(
                 "documents": documents_summary,
                 "document_items": documents_items,
                 "compliance_status": compliance_status,
+                "technical_match_percent": technical_match_percent,
+                "mandatory_issues": mandatory_issues,
+                "has_mandatory_mismatch": bool(mandatory_issues),
                 "unit_price": price_display,
                 "unit_price_usd": unit_price_usd,
                 "unit_price_aed": unit_price_aed,
@@ -512,9 +684,86 @@ def build_comparison_matrix(
     if requirement is not None:
         requirement_baseline = build_requirement_baseline(requirement)
         baseline_map = requirement_baseline.get("criterion_values", {})
+        product_by_id = {p.id: p for p in products}
         for row in rows:
-            if row["criterion"] in baseline_map:
-                row["required"] = baseline_map[row["criterion"]]
+            criterion = row["criterion"]
+            if criterion in baseline_map:
+                row["required"] = baseline_map[criterion]
+
+            # Populate per-product match statuses only for relevant requirement criteria
+            statuses = {}
+            if criterion == "Classification":
+                for col in columns:
+                    pid = col["product_id"]
+                    p = product_by_id[pid]
+                    if not requirement.classification_id:
+                        statuses[pid] = "not_applicable"
+                    elif not p.classification_id:
+                        statuses[pid] = "not_provided"
+                    elif p.classification_id == requirement.classification_id:
+                        statuses[pid] = "match"
+                    else:
+                        statuses[pid] = "mismatch"
+            elif criterion in req_all_specs_by_name:
+                rspec = req_all_specs_by_name[criterion]
+                expected_raw = _format_raw_spec_value(
+                    rspec.value_text, rspec.value_json, ""
+                )
+                for col in columns:
+                    pid = col["product_id"]
+                    actual_raw = product_raw_spec_by_attr_id[pid].get(
+                        rspec.attribute_id, ""
+                    )
+                    statuses[pid] = _evaluate_spec_match(expected_raw, actual_raw)
+            elif criterion == "Certificates":
+                for col in columns:
+                    pid = col["product_id"]
+                    statuses[pid] = product_cert_eval_by_id.get(
+                        pid, "not_applicable"
+                    )
+            elif criterion == "Unit Price":
+                for col in columns:
+                    pid = col["product_id"]
+                    p = product_by_id[pid]
+                    statuses[pid] = _evaluate_price_against_target(
+                        p.unit_price,
+                        p.currency,
+                        requirement.buyer_target_price,
+                        requirement.tender.currency,
+                    )
+            elif criterion == "Delivery":
+                req_del = (requirement.delivery_period or "").strip()
+                for col in columns:
+                    pid = col["product_id"]
+                    p = product_by_id[pid]
+                    if not req_del:
+                        statuses[pid] = "not_applicable"
+                    elif p.delivery_days is None:
+                        statuses[pid] = "not_provided"
+                    else:
+                        statuses[pid] = "match"
+            elif criterion == "Warranty":
+                req_war = (requirement.warranty or "").strip()
+                for col in columns:
+                    pid = col["product_id"]
+                    p = product_by_id[pid]
+                    if not req_war:
+                        statuses[pid] = "not_applicable"
+                    elif not (p.warranty_period or "").strip():
+                        statuses[pid] = "not_provided"
+                    else:
+                        statuses[pid] = _evaluate_spec_match(
+                            req_war, p.warranty_period
+                        )
+            elif criterion == "Validation Status":
+                for col in columns:
+                    pid = col["product_id"]
+                    statuses[pid] = (
+                        "mismatch" if col["has_mandatory_mismatch"] else "match"
+                    )
+            if statuses:
+                row["statuses"] = statuses
+
         mark_tender_comparing(requirement)
 
     usd_prices = []

@@ -7,6 +7,7 @@ from products.views import (
     ProductDocumentDownloadView,
     ProductDocumentListCreateView,
     ProductListView,
+    ProductDetailView
 )
 
 # =======================================================================
@@ -17,6 +18,7 @@ urlpatterns = [
     path("classifications/", ClassificationListView.as_view(), name="classification-list"),
     path("brands/", BrandListView.as_view(), name="brand-list"),
     path("products/", ProductListView.as_view(), name="product-list"),
+    path("products/<int:pk>/", ProductDetailView.as_view(), name="product-detail"),
     path(
         "products/documents/",
         ProductDocumentListCreateView.as_view(),

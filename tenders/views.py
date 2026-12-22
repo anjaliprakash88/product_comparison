@@ -1,4 +1,8 @@
+import mimetypes
+import os
+
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404
 from rest_framework import generics, status
 from rest_framework.exceptions import ValidationError as DRFValidationError
@@ -8,7 +12,12 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from common.pagination import StandardResultsPagination
-from tenders.models import Tender, TenderProductSelection, TenderRequirement
+from tenders.models import (
+    Tender,
+    TenderDocument,
+    TenderProductSelection,
+    TenderRequirement,
+)
 from tenders.selectors import (
     get_category_requirement_template,
     get_tender_queryset,
@@ -78,6 +87,9 @@ class TenderListCreateView(generics.ListCreateAPIView):
             search=qp.get("search"),
         )
 
+    def perform_create(self, serializer):
+        serializer.save(created_by=self.request.user)
+
 
 # =======================================================================
 # Tender Retrieve, Update & Delete API View
@@ -108,7 +120,7 @@ class TenderDocumentUploadView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        doc_type = request.data.get("doc_type", "other")
+        doc_type = (request.data.get("doc_type") or "other").strip()
         title = request.data.get("title", "")
         created = []
         for uploaded_file in files:
@@ -126,6 +138,45 @@ class TenderDocumentUploadView(APIView):
             TenderDocumentSerializer(created, many=True).data,
             status=status.HTTP_201_CREATED,
         )
+
+
+# =======================================================================
+# Tender Supporting Document Download / Preview API View
+# =======================================================================
+class TenderDocumentDownloadView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, pk: int, doc_id: int):
+        doc = TenderDocument.objects.filter(pk=doc_id, tender_id=pk).first()
+        if not doc or not doc.file:
+            raise Http404("Tender document not found.")
+        try:
+            file_handle = doc.file.open("rb")
+        except FileNotFoundError as exc:
+            raise Http404("Document file not found on storage.") from exc
+
+        filename = os.path.basename(doc.file.name)
+        guessed_type, _ = mimetypes.guess_type(filename)
+        response = FileResponse(
+            file_handle,
+            content_type=guessed_type or "application/octet-stream",
+        )
+        response["Content-Disposition"] = f'inline; filename="{filename}"'
+        return response
+
+
+# =======================================================================
+# Tender Supporting Document Delete API View
+# =======================================================================
+class TenderDocumentDeleteView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def delete(self, request, pk: int, doc_id: int):
+        doc = get_object_or_404(TenderDocument, pk=doc_id, tender_id=pk)
+        if doc.file:
+            doc.file.delete(save=False)
+        doc.delete()
+        return Response({"deleted": True}, status=status.HTTP_200_OK)
 
 
 # =======================================================================
@@ -424,6 +475,7 @@ class RequirementSelectionListCreateView(generics.ListCreateAPIView):
                 selected_quantity=serializer.validated_data[
                     "selected_quantity"
                 ],
+                supplier_offer=serializer.validated_data.get("supplier_offer"),
                 compliance_notes=serializer.validated_data.get(
                     "compliance_notes", ""
                 ),
