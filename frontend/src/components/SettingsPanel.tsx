@@ -34,8 +34,58 @@ export function SettingsPanel({
   const [oauthLoading, setOauthLoading] = useState(true);
   const [oauthRefreshKey, setOauthRefreshKey] = useState(0);
   const [disconnecting, setDisconnecting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [initialOAuthFeedback] = useState<{
+    notice: string | null;
+    error: string | null;
+  }>(() => {
+    if (typeof window === "undefined") {
+      return { notice: null, error: null };
+    }
+    const params = new URLSearchParams(window.location.search);
+    const outcome = params.get("google_oauth");
+    if (!outcome) return { notice: null, error: null };
+    if (outcome === "connected") {
+      return {
+        notice: "Google Gmail connected successfully.",
+        error: null,
+      };
+    }
+    if (outcome === "cancelled") {
+      return {
+        notice: null,
+        error:
+          "Google authorization was cancelled. Click Connect Google Gmail to try again.",
+      };
+    }
+    if (outcome === "missing_scope") {
+      return {
+        notice: null,
+        error:
+          'Gmail Send permission was not granted. Click Connect Google Gmail and tick "Select all" on Google\'s permission screen.',
+      };
+    }
+    const oauthErr = params.get("oauth_error");
+    return {
+      notice: null,
+      error: oauthErr
+        ? `Google authorization failed (${oauthErr}). Please try connecting again.`
+        : "Google authorization failed. Please try connecting again.",
+    };
+  });
+
+  const [error, setError] = useState<string | null>(initialOAuthFeedback.error);
+  const [notice, setNotice] = useState<string | null>(
+    initialOAuthFeedback.notice
+  );
+
+  // Refresh OAuth status when returning to this tab/window
+  useEffect(() => {
+    function handleWindowFocus() {
+      setOauthRefreshKey((k) => k + 1);
+    }
+    window.addEventListener("focus", handleWindowFocus);
+    return () => window.removeEventListener("focus", handleWindowFocus);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;

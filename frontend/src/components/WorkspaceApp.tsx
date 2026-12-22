@@ -201,7 +201,7 @@ export function WorkspaceApp() {
 
   // Persist tab & tender/BOQ comparison reference context in URL for page refresh safety
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (typeof window === "undefined" || checkingAuth || !username) return;
     const params = new URLSearchParams();
     params.set("tab", activeTab);
     if (activeTab === "compare" && comparisonMode === "requirement") {
@@ -212,7 +212,14 @@ export function WorkspaceApp() {
     }
     const nextUrl = `${window.location.pathname}?${params.toString()}`;
     window.history.replaceState(null, "", nextUrl);
-  }, [activeTab, comparisonMode, comparisonTenderId, matrixRequirementId]);
+  }, [
+    checkingAuth,
+    username,
+    activeTab,
+    comparisonMode,
+    comparisonTenderId,
+    matrixRequirementId,
+  ]);
 
   useEffect(() => {
     let cancelled = false;
