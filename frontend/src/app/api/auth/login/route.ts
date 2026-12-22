@@ -49,8 +49,10 @@ export async function POST(request: Request) {
 
     if (!verifyRes.ok) {
       return NextResponse.json(
-        { detail: `Backend returned status ${verifyRes.status}.` },
-        { status: verifyRes.status }
+        {
+          detail: `Django backend at ${djangoBase}/api/categories/ returned status ${verifyRes.status}. Check DJANGO_API_URL in your environment variables.`,
+        },
+        { status: verifyRes.status === 404 ? 502 : verifyRes.status }
       );
     }
   } catch {
